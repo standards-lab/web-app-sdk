@@ -1,4 +1,4 @@
-// The tests' type-check, mise run types:test, which never emits.
+// The type-check of the tests and the agent area, scripts/check/types-test.sh, which never emits.
 // See docs/development.md
 {
   "extends": "./tsconfig.json",
@@ -9,5 +9,6 @@
     "noEmit": true,
     "rootDir": "."
   },
-  "include": ["test/**/*.ts"]
+  "include": ["test/**/*.ts", ".agent/**/*.ts"],
+  "exclude": [".agent/state"]
 }

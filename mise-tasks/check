@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+#MISE description="Run every check: ESLint, Prettier, shellcheck, actionlint, gofmt and go vet on test/server, lint-context and lint-references, the source type-check, the build, the test type-check, and the unit and browser tiers, in that order, stopping at the first failure, running the step scripts under scripts/check/; reads no network; writes dist/"
+# The one check: the step scripts in order, with the build before the steps that read dist/.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scripts/check/eslint.sh
+scripts/check/format.sh
+scripts/check/shell.sh
+scripts/check/workflows.sh
+scripts/check/go.sh
+scripts/check/lints.sh
+scripts/check/types-src.sh
+mise run build
+scripts/check/types-test.sh
+scripts/check/unit.sh
+scripts/check/browser.sh

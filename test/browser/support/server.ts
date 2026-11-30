@@ -1,6 +1,6 @@
 // The browser tier's upload and event server: test/server's Go module, built with the go on PATH
-// (mise.toml's pin, under mise run test:browser) from the module cache alone, and started on a free
-// loopback port over the repository's files. Its controls are test/server/main.go's.
+// (mise.toml's pin, under the check's browser step) from the module cache alone, and started on a
+// free loopback port over the repository's files. Its controls are test/server/main.go's.
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";

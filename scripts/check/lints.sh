@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Runs marathon's lint-context and lint-references, both, and exits 1 if either fails or is not on
-# PATH, naming mise run install for a missing one.
+# The check's lints step: marathon's lint-context and lint-references, both, exiting 1 if either
+# fails or is not on PATH, naming mise run install for a missing one.
 set -euo pipefail
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 
 failed=0
 

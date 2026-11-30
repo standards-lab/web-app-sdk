@@ -57,7 +57,7 @@ const declarations = {
 };
 
 export default defineConfig([
-  { ignores: ["dist/"] },
+  { ignores: ["dist/", ".agent/state/"] },
   { files: code, extends: [js.configs.recommended, tseslint.configs.recommended] },
   {
     files: code,

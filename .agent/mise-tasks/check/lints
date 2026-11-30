@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run the check's lints step, marathon's lint-context and lint-references, both"
+# Runs scripts/check/lints.sh, one step of the check.
+set -euo pipefail
+exec scripts/check/lints.sh "$@"

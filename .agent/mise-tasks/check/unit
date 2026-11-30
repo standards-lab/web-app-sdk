@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+#MISE description="Run the check's unit step, the unit tier on the build against the pinned nats-server, after build"
+#MISE depends=["build"]
+# Runs scripts/check/unit.sh, one step of the check.
+set -euo pipefail
+exec scripts/check/unit.sh "$@"

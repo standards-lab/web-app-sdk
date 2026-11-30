@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run the check's format step, Prettier's check of the code and the JSON"
+# Runs scripts/check/format.sh, one step of the check.
+set -euo pipefail
+exec scripts/check/format.sh "$@"

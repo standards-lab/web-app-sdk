@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run the check's ESLint step over the code"
+# Runs scripts/check/eslint.sh, one step of the check.
+set -euo pipefail
+exec scripts/check/eslint.sh "$@"
