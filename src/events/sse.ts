@@ -1,5 +1,5 @@
-// The SSE adapter: an EventSequence over an API Client's server-sent event stream, read from a relay
-// that writes each event's data as a CloudEvents 1.0 JSON-format document and its id as the
+// The SSE adapter: an EventSequence over an API Client's server-sent event stream, read from a
+// relay that writes each event's data as a CloudEvents 1.0 JSON-format document and its id as the
 // event's cursor, and reconnected to after the last event when the stream fails. It imports no
 // package, so it loads with no optional peer installed.
 
@@ -179,7 +179,7 @@ export function sseSequence<T = unknown>(options: SseSequenceOptions): EventSequ
   if (!Number.isSafeInteger(attempts) || attempts < 1) {
     throw new RangeError(`attempts must be a positive integer, not ${String(attempts)}`);
   }
-  if (typeof delay !== "number" || !Number.isFinite(delay) || delay < 0) {
+  if (!Number.isFinite(delay) || delay < 0) {
     throw new RangeError(`delay must be a non-negative number of ms, not ${String(delay)}`);
   }
 
