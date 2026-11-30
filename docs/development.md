@@ -179,12 +179,14 @@ and the in-memory sequence, are test code the package never exports.
 
 ## Workflows
 
-The release workflow runs from main's copy, dispatched by hand with the tag, as the
-[README](../README.md#release) gives it, not run by the push: GitHub reads a tag push's workflows
-from the tagged tree, and the pack commit's tree holds only the pack. It checks that the tag's
-commit has one parent, a merge commit on main, whose `package.json` version the tag names; runs the
-check on that parent; packs it and holds the tag's tree to the pack, file for file; and creates the
-GitHub release from the version's `CHANGELOG.md` section, with the tarball attached. Its release
-action releases the tag its `ref` names, not
-the dispatching ref, main: it runs `gh release create` on that tag with no target, so the release
-is for the tag the workflow fetched and checked.
+The release workflow runs from main's copy, dispatched by hand with the tag as the
+[README](../README.md#release) gives it. The tag's push doesn't run it, because GitHub reads a tag
+push's workflows from the tagged tree, and the pack commit's tree holds only the pack. The workflow
+checks that the tag's commit has one parent, a merge commit on main whose `package.json` version
+the tag names. It runs the check on that parent, packs it, and holds the tag's tree to the pack,
+file for file. It then creates the GitHub release from the version's `CHANGELOG.md` section, with
+the tarball attached.
+
+Its release action releases the tag its `ref` names, not the dispatching ref, main: it runs
+`gh release create` on that tag with no target, so the release is for the tag the workflow fetched
+and checked.

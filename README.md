@@ -136,9 +136,9 @@ against a loopback server, the event-stream parser, the event-sequence contract 
 `natsSequence` against the pinned nats-server, `sseSequence` against a fake relay, tsc's refusal of
 runtime code in a declaration file, the layer's import rules, and a pack of the build. The browser
 tier runs in the pinned `chrome-headless-shell` on the driver and server of
-[web-tooling](https://github.com/standards-lab/web-tooling), a devDependency at its release tag:
-the router, the client's upload, and the uploader and the SSE adapter against `test/server`, a Go
-server over go-web-sdk.
+[web-tooling](https://github.com/standards-lab/web-tooling), a devDependency at its release tag. It
+runs the router and the client's upload, and runs the uploader and the SSE adapter against
+`test/server`, a Go server over go-web-sdk.
 
 The check lints with ESLint, Prettier, shellcheck, actionlint, gofmt and go vet on `test/server`,
 and marathon's lint-context and lint-references. CI runs `mise run install` and the check on each
@@ -174,10 +174,10 @@ git push origin "refs/tags/$tag"
 gh workflow run release.yml -f tag="$tag"
 ```
 
-The release workflow, dispatched by hand with the tag, verifies it against main and creates the
-GitHub release from the version's `CHANGELOG.md` section, with the tarball attached;
+The release workflow, dispatched by hand with the tag, checks the tag against main and creates the
+GitHub release from the version's `CHANGELOG.md` section, with the tarball attached.
 [docs/development.md](https://github.com/standards-lab/web-app-sdk/blob/main/docs/development.md#workflows)
-gives what it checks.
+lists what it checks and why the tag's push doesn't run it.
 
 ## Provenance
 
