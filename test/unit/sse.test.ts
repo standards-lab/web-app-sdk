@@ -140,35 +140,130 @@ describe("the SSE sequence's requests", { timeout }, () => {
       );
     });
   });
+});
 
-  test("an unknown-cursor problem at any 4xx fails a read given after with an UnknownCursorError", async () => {
-    await fresh(async (own) => {
-      own.once((_, res) =>
-        sendProblem(res, {
-          type: "urn:standards-lab:problem:unknown-cursor",
-          status: 410,
-          title: "Gone",
-        }),
-      );
+describe("the SSE sequence's refusals", { timeout }, () => {
+  const unknownCursorType = "urn:standards-lab:problem:unknown-cursor";
+  const retrying = { attempts: 3, delay: 0 };
+  const patientOn = (target: Relay, auth?: TokenProvider) =>
+    sseSequence({ client: clientOf(target, auth), path: "/events", ...retrying });
+
+  const refuse = (own: Relay, problem: Record<string, unknown> & { status: number }) =>
+    own.once((_, res) => sendProblem(res, problem));
+
+  const carrying = (expected: Record<string, unknown>) => (error: unknown) => {
+    assert.ok(error instanceof StreamError, `${error} isn't a StreamError`);
+    otherFailure()(error);
+    for (const [member, value] of Object.entries(expected)) {
+      assert.equal(error.problem[member], value, member);
+    }
+    return true;
+  };
+
+  for (const [status, title] of [
+    [400, "Bad Request"],
+    [404, "Not Found"],
+    [410, "Gone"],
+    [422, "Unprocessable Entity"],
+  ] as const) {
+    test(`an unknown-cursor problem at ${status} fails a read given after with an UnknownCursorError for it`, () =>
+      fresh(async (own) => {
+        refuse(own, { type: unknownCursorType, status, title });
+        await assert.rejects(
+          take(patientOn(own).read({ after: forged("7") }), 1),
+          unknownCursor("7"),
+        );
+        assert.equal(own.requests.length, 1);
+        assert.equal(own.requests[0].lastEventId, "7");
+      }));
+  }
+
+  test("the relay's own unknown-cursor refusal fails the read with an UnknownCursorError", () =>
+    fresh(async (own) => {
       await assert.rejects(
-        take(sequenceOn(own).read({ after: forged("7") }), 1),
-        unknownCursor("7"),
+        take(patientOn(own).read({ after: forged("nowhere") }), 1),
+        unknownCursor("nowhere"),
+      );
+      assert.equal(own.requests.length, 1);
+    }));
+
+  for (const [status, title] of [
+    [400, "Bad Request"],
+    [403, "Forbidden"],
+    [404, "Not Found"],
+    [410, "Gone"],
+    [429, "Too Many Requests"],
+  ] as const) {
+    test(`a ${status} with another problem type fails a read given after with a StreamError, at once`, () =>
+      fresh(async (own) => {
+        const problem = {
+          type: "urn:example:problem:other",
+          status,
+          title,
+          detail: `refused at ${status}`,
+          reason: "chosen",
+        };
+        refuse(own, problem);
+        await assert.rejects(
+          take(patientOn(own).read({ after: forged("2") }), 1),
+          carrying(problem),
+        );
+        assert.equal(own.requests.length, 1);
+      }));
+  }
+
+  test("an about:blank 4xx fails a read with no after with a StreamError carrying its problem", () =>
+    fresh(async (own) => {
+      refuse(own, { type: "about:blank", status: 403, title: "Forbidden" });
+      await assert.rejects(
+        take(patientOn(own).read(), 1),
+        carrying({ type: "about:blank", status: 403, title: "Forbidden" }),
+      );
+      assert.equal(own.requests.length, 1);
+    }));
+
+  test("a 401 the refresh doesn't cure fails the read with the 401's problem, after the one refresh", async () => {
+    let current = "stale";
+    let refreshes = 0;
+    const auth: TokenProvider = {
+      token: async () => current,
+      refresh: async () => {
+        refreshes++;
+        return (current = "fresh");
+      },
+    };
+    await fresh(async (own) => {
+      const unauthorized = {
+        type: "urn:example:problem:token",
+        status: 401,
+        title: "Unauthorized",
+        detail: "the token is revoked",
+      };
+      refuse(own, unauthorized);
+      refuse(own, unauthorized);
+      await assert.rejects(take(patientOn(own, auth).read(), 1), carrying(unauthorized));
+      assert.equal(refreshes, 1);
+      assert.deepEqual(
+        own.requests.map(({ authorization }) => authorization),
+        ["Bearer stale", "Bearer fresh"],
       );
     });
   });
 
-  test("any other refusal fails the read with a StreamError carrying its problem", async () => {
-    await fresh(async (own) => {
-      own.once((_, res) =>
-        sendProblem(res, { type: "about:blank", status: 403, title: "Forbidden" }),
-      );
-      await assert.rejects(take(sequenceOn(own).read(), 1), (error: unknown) => {
-        assert.ok(error instanceof StreamError);
-        assert.equal(error.problem.status, 403);
-        return true;
-      });
-    });
-  });
+  for (const contentType of ["application/json", "text/plain", undefined]) {
+    test(`a 200 of ${contentType ?? "no content type"} fails the read with the decode problem, at once`, () =>
+      fresh(async (own) => {
+        own.once((_, res) => {
+          res.writeHead(200, contentType === undefined ? {} : { "Content-Type": contentType });
+          res.end(`id: 1\ndata: {}\n\n`);
+        });
+        await assert.rejects(
+          take(patientOn(own).read({ after: forged("1") }), 1),
+          carrying({ type: "urn:standards-lab:problem:decode", status: 200 }),
+        );
+        assert.equal(own.requests.length, 1);
+      }));
+  }
 });
 
 describe("the SSE sequence's events", { timeout }, () => {

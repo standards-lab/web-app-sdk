@@ -125,8 +125,10 @@ function refusal(problem: Problem, after: Cursor | undefined): Error {
  * other; and `data_base64` becomes a Uint8Array. The read checks each event's type against its
  * `types` too. An event with no `id:` of its own, or whose data isn't a valid document, fails the
  * read with an Error. A refusal whose problem type is `urn:standards-lab:problem:unknown-cursor`, at a 4xx
- * status, fails a read given `after` with an UnknownCursorError for it; any other refusal fails the read with a
- * StreamError carrying its problem, as the network failing mid-stream does.
+ * status, fails a read given `after` with an UnknownCursorError for it. Any other refusal, a 401
+ * the client's one refresh didn't cure among them, and a 2xx response that isn't
+ * text/event-stream, the client's decode problem, fail the read at once with a StreamError
+ * carrying its problem, as the network failing mid-stream does.
  *
  * A read ends quietly, and frees its connection, when its signal aborts or its iterator's return()
  * is called, whether it is connecting or waiting for an event. Throws a RangeError when `attempts`
