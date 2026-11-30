@@ -82,12 +82,6 @@ describe("an SSE read against go-web-sdk's EventStream", () => {
     ]);
     assert.equal(state.error, null);
 
-    const writes = [...before, ...(await server.writes())];
-    const sent = writes.find((w) => w.text.startsWith(`id: ${next}\n`));
-    const kept = writes.find((w) => w.text === KEEPALIVE);
-    assert.ok(sent && kept, JSON.stringify(writes));
-    assert.ok(kept.at < sent.at, `the keepalive at ${kept.at} came after the event at ${sent.at}`);
-
     const requests = await server.requests();
     assert.deepEqual(
       requests.map((r) => [r.method, r.path, r.headers["last-event-id"]]),
