@@ -66,7 +66,8 @@ export interface ServerSentEvent {
 
 /** The error a stream's events throw when the network fails after the stream resolved, its
  * `problem` the network problem a call would have resolved to. It is the one error the client
- * throws; the caller's signal ends the events quietly instead. */
+ * throws; the caller's signal ends the events quietly instead. An SSE sequence's read fails with
+ * it too, carrying the problem of the refusal or the failure that ended the read. */
 export class StreamError extends Error {
   readonly problem: Problem;
 

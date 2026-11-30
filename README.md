@@ -2,9 +2,9 @@
 
 The application SDK of the standards-lab web client stack: the API client and its Result and
 Problem types, the token hook, the router, the domain-service pattern, the event sequence with its
-NATS adapter, and the resumable upload client. It is a runtime with no runtime dependency, written
-in TypeScript and shipped as ES modules with their type declarations, and is released by git tag.
-It depends on no other layer of the stack.
+NATS and SSE adapters, and the resumable upload client. It is a runtime with no runtime
+dependency, written in TypeScript and shipped as ES modules with their type declarations, and is
+released by git tag. It depends on no other layer of the stack.
 
 ## Install
 
@@ -15,9 +15,9 @@ The build lives only in the tag's tree, so the tag installs with no build step, 
 has no scripts. Install it by its tag:
 
 ```
-pnpm add github:standards-lab/web-app-sdk#v0.2.0
-bun add github:standards-lab/web-app-sdk#v0.2.0
-npm install --allow-git=root github:standards-lab/web-app-sdk#v0.2.0
+pnpm add github:standards-lab/web-app-sdk#v0.3.0
+bun add github:standards-lab/web-app-sdk#v0.3.0
+npm install --allow-git=root github:standards-lab/web-app-sdk#v0.3.0
 ```
 
 npm 12 refuses git dependencies unless `--allow-git` allows them; `root` allows the ones the
@@ -31,7 +31,7 @@ Each GitHub release also carries the tarball.
 
 ## Use
 
-The package is `@standards-lab/web-app-sdk`. It exports the seven subpaths below, each a `.js`
+The package is `@standards-lab/web-app-sdk`. It exports the eight subpaths below, each a `.js`
 name with a `types` and a `default` condition; its internal modules, such as the event-stream
 parser and the uploader's SHA-256, aren't importable:
 
@@ -40,6 +40,7 @@ import { createClient } from "@standards-lab/web-app-sdk/api.js";
 import { createRouter } from "@standards-lab/web-app-sdk/router.js";
 import type { Service } from "@standards-lab/web-app-sdk/service.js";
 import { natsSequence } from "@standards-lab/web-app-sdk/events/nats.js";
+import { sseSequence } from "@standards-lab/web-app-sdk/events/sse.js";
 import { createUploader } from "@standards-lab/web-app-sdk/upload.js";
 ```
 
@@ -67,12 +68,16 @@ import { createUploader } from "@standards-lab/web-app-sdk/upload.js";
   with `satisfies Service`.
 - `./events.js`: the event-sequence contract, `EventSequence`, read with `ReadOptions` as
   `Delivery`s of `CloudEvent`s, each with the opaque `Cursor` a later read resumes after; and
-  `UnknownCursorError`, the one error a read rejects with for a start cursor the sequence never
-  gave out, so an app tells a cursor to forget from a failure to retry.
+  `UnknownCursorError`, the one error a read rejects with for a cursor the sequence doesn't know,
+  its start cursor or a reconnect's, so an app tells a cursor to forget from a failure to retry.
 - `./events/nats.js`: `natsSequence`, an `EventSequence` over a JetStream stream of the
   binary-mode CloudEvents go-messaging's NATS broker publishes, read over NATS's WebSocket
   transport. It resumes from a cursor with no gap or duplicate, across a server restart too, and
   asks its `TokenProvider` once to refresh a token the server refuses.
+- `./events/sse.js`: `sseSequence`, an `EventSequence` over a relay's server-sent event stream,
+  read through the API client.
+  [docs/events.md](https://github.com/standards-lab/web-app-sdk/blob/main/docs/events.md)
+  gives its options, reconnects, errors, and the relay's wire contract.
 - `./upload.js`: the resumable upload client, `createUploader`, `Uploader`, and `Upload`, for
   [draft-ietf-httpbis-resumable-upload-16](https://datatracker.ietf.org/doc/html/draft-ietf-httpbis-resumable-upload-16)
   (`DRAFT_REVISION`) at interop version 11 (`INTEROP_VERSION`), as go-web-sdk's upload handler
@@ -127,12 +132,13 @@ mise run currency   # report every pin behind its latest: tools, packages, actio
 ```
 
 The check runs two test tiers on the build. The unit tier runs under `node --test`: the client
-against a loopback server, the event-stream parser, the event-sequence contract suite for an
-in-memory sequence and for `natsSequence` against the pinned nats-server, tsc's refusal of runtime
-code in a declaration file, the layer's import rules, and a pack of the build. The browser tier
-runs the router and the upload in the pinned `chrome-headless-shell`, on the driver and server of
-[web-tooling](https://github.com/standards-lab/web-tooling), a devDependency at its release tag,
-and the uploader against `test/server`, a Go server over go-web-sdk's upload handler.
+against a loopback server, the event-stream parser, the event-sequence contract suite,
+`natsSequence` against the pinned nats-server, `sseSequence` against a fake relay, tsc's refusal of
+runtime code in a declaration file, the layer's import rules, and a pack of the build. The browser
+tier runs in the pinned `chrome-headless-shell` on the driver and server of
+[web-tooling](https://github.com/standards-lab/web-tooling), a devDependency at its release tag. It
+runs the router and the client's upload, and runs the uploader and the SSE adapter against
+`test/server`, a Go server over go-web-sdk.
 
 The check lints with ESLint, Prettier, shellcheck, actionlint, gofmt and go vet on `test/server`,
 and marathon's lint-context and lint-references. CI runs `mise run install` and the check on each
@@ -168,12 +174,10 @@ git push origin "refs/tags/$tag"
 gh workflow run release.yml -f tag="$tag"
 ```
 
-The release workflow is dispatched by hand with the tag, not run by the push: GitHub reads a tag
-push's workflows from the tagged tree, and the pack commit's tree holds only the pack, so the
-workflow runs from main's copy. It checks that the tag's commit has one parent, a merge commit on
-main, whose `package.json` version the tag names; runs the check on that parent; packs it and holds
-the tag's tree to the pack, file for file; and creates the GitHub release from the version's
-`CHANGELOG.md` section, with the tarball attached.
+The release workflow, dispatched by hand with the tag, checks the tag against main and creates the
+GitHub release from the version's `CHANGELOG.md` section, with the tarball attached.
+[docs/development.md](https://github.com/standards-lab/web-app-sdk/blob/main/docs/development.md#workflows)
+lists what it checks and why the tag's push doesn't run it.
 
 ## Provenance
 

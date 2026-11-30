@@ -10,8 +10,9 @@ its own protocol code.
 It is a package under the `@standards-lab` scope, released by a plain
 `vX.Y.Z` tag. Its goals live in the coordinator's roadmap (`standards-lab/roadmap/index.toml`,
 v1.client.stack), and its strategy is `standards-lab/context/web-client.md`. It has no runtime
-dependency; its only peers, `@nats-io/nats-core` and `@nats-io/jetstream` at `^3.5.0`, are
-optional and imported by `./events/nats.js` alone.
+dependency. Its only peers, `@nats-io/nats-core` and `@nats-io/jetstream` at `^3.5.0`, are
+optional and imported by `./events/nats.js` alone; the SSE adapter, `./events/sse.js`, needs
+none.
 
 ## Provenance
 
@@ -23,6 +24,6 @@ The package's lineage is in the workspace's [references catalog](https://github.
 - **API client** (built): [src/api.ts](../src/api.ts).
 - **Tokens** (built): [src/auth.ts](../src/auth.ts).
 - **Domain services** (built): [src/service.ts](../src/service.ts).
-- **Events** (built): [src/events.ts](../src/events.ts) and
-  [src/events/nats.ts](../src/events/nats.ts).
+- **Events** (built): [src/events.ts](../src/events.ts),
+  [src/events/nats.ts](../src/events/nats.ts), and [src/events/sse.ts](../src/events/sse.ts).
 - **Resumable upload** (built): [src/upload.ts](../src/upload.ts).

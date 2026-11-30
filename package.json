@@ -1,6 +1,6 @@
 {
   "name": "@standards-lab/web-app-sdk",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "license": "Apache-2.0",
   "type": "module",
   "files": [
@@ -30,6 +30,10 @@
     "./events/nats.js": {
       "types": "./dist/events/nats.d.ts",
       "default": "./dist/events/nats.js"
+    },
+    "./events/sse.js": {
+      "types": "./dist/events/sse.d.ts",
+      "default": "./dist/events/sse.js"
     },
     "./upload.js": {
       "types": "./dist/upload.d.ts",

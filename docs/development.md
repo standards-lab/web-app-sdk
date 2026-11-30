@@ -16,8 +16,8 @@ This page holds the reasoning behind the repository's configuration and tests. T
   download by its checksum, so a version bumped without its own sha256 installs the old build; the
   preflight compares the installed browser's version with the pin and fails, naming the sha256, when
   they differ.
-- **go** builds the browser tier's upload server, `test/server`, a Go module of its own that
-  requires go-web-sdk. `mise run install` downloads the module into Go's module cache, and the
+- **go** builds the browser tier's upload and event server, `test/server`, a Go module of its own
+  that requires go-web-sdk. `mise run install` downloads the module into Go's module cache, and the
   browser tier builds it from the cache alone (`GOPROXY=off`), so the check reads no network. The
   browser tier's preflight fails when the installed go isn't the pin, and names `mise run install`
   when go is missing or the module isn't in the cache.
@@ -127,7 +127,7 @@ and the in-memory sequence, are test code the package never exports.
   `test/browser/support/upload.ts`'s routes; its 16 MB body, read slowly, is past what the loopback
   socket's buffers take at once, so the browser reports progress several times.
 - **Uploader.** The browser tier drives `test/fixtures/uploader.html` against `test/server`, a Go
-  test server that mounts go-web-sdk v0.19.0's `upload.Handler`, over its in-memory store, at
+  test server that mounts go-web-sdk v0.20.0's `upload.Handler`, over its in-memory store, at
   `/uploads`, so the uploader is proven against the handler apps run rather than a
   reimplementation of the draft. The same server serves the repository's `.html`, `.js`, and
   `.css` files, so the fixture and the uploads share an origin. `test/browser/support/server.ts`
@@ -136,12 +136,12 @@ and the in-memory sequence, are test code the package never exports.
   429, a stall, a creation's connection closed in place of its 201, an append's connection closed
   halfway through its content, a HEAD's garbled Upload-Offset, and a completion answered 422 or
   503); a bearer token every upload request must carry; the handler's max-append-size; the log of
-  upload requests, each with its headers and arrival time; and an upload's state, with the SHA-256
-  of the bytes it stored. The server keeps no connection alive: Chrome resends a request whose
-  reused keep-alive connection closes, so a dropped append would never reach the uploader. The
-  reload test throttles the page's network through the DevTools Protocol and reloads while an
-  append is in flight. The SHA-256's unit suite checks it against FIPS 180-4's examples, NIST's
-  vectors, and `node:crypto`, and the browser tier against `crypto.subtle`.
+  upload and event-stream requests, each with its headers and arrival time; and an upload's state,
+  with the SHA-256 of the bytes it stored. The server keeps no connection alive: Chrome resends a
+  request whose reused keep-alive connection closes, so a dropped append would never reach the
+  uploader. The reload test throttles the page's network through the DevTools Protocol and reloads
+  while an append is in flight. The SHA-256's unit suite checks it against FIPS 180-4's examples,
+  NIST's vectors, and `node:crypto`, and the browser tier against `crypto.subtle`.
 - **Router.** The browser tier drives `test/fixtures/router.html` with real clicks and history
   traversals through the DevTools Protocol. The server sends the shell page for every path with no
   extension, as an app's server does for each deep link. The browser's own reload never reaches
@@ -157,6 +157,16 @@ and the in-memory sequence, are test code the package never exports.
   broker does, over go-core v0.10.0's `event.Encode`, and checks the package's other subpaths load
   in a scratch `node_modules/` with no `@nats-io` packages, a copy rather than a link, which would
   resolve from the repository.
+- **SSE.** `test/unit/sse-relay.ts` is a fake relay on loopback `node:http` that serves an
+  in-memory sequence in the wire format, so the unit suite drives every refusal, cut, and malformed
+  event it needs: a one-time answer in place of a request's stream, a stream ended cleanly or
+  dropped partway, every connection dropped, and a recreated sequence that no longer knows an old
+  cursor. The browser tier drives `test/fixtures/sse.html` against `test/server`'s `GET /events`,
+  written by go-web-sdk v0.20.0's `EventStream` with a keepalive comment after 200 ms of silence, so
+  the adapter is proven against the stream apps serve. Each event's cursor is the count of events
+  appended up to it, and a `Last-Event-ID` that names none is the unknown-cursor problem at 400.
+  The server's event controls append events, end every open stream, and log each write to a
+  stream with its time, which shows a keepalive written before the next event.
 - **Declarations.** The check's own tsc, mise's TypeScript-Go pin, refuses runtime code in a
   declaration file. `skipLibCheck: false` is the guard: with it on, tsc skips every `.d.ts`. Every
   error tsc reports must be one the case expects, so an error outside the scratch tree, a config tsc
@@ -169,7 +179,14 @@ and the in-memory sequence, are test code the package never exports.
 
 ## Workflows
 
-The release workflow runs from main's copy, dispatched by hand with the tag, as the
-[README](../README.md#release) gives it. Its release action releases the tag its `ref` names, not
-the dispatching ref, main: it runs `gh release create` on that tag with no target, so the release
-is for the tag the workflow fetched and checked.
+The release workflow runs from main's copy, dispatched by hand with the tag as the
+[README](../README.md#release) gives it. The tag's push doesn't run it, because GitHub reads a tag
+push's workflows from the tagged tree, and the pack commit's tree holds only the pack. The workflow
+checks that the tag's commit has one parent, a merge commit on main whose `package.json` version
+the tag names. It runs the check on that parent, packs it, and holds the tag's tree to the pack,
+file for file. It then creates the GitHub release from the version's `CHANGELOG.md` section, with
+the tarball attached.
+
+Its release action releases the tag its `ref` names, not the dispatching ref, main: it runs
+`gh release create` on that tag with no target, so the release is for the tag the workflow fetched
+and checked.

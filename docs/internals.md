@@ -57,7 +57,7 @@ with URLPattern, with no matcher of its own.
 ## Uploader
 
 `src/upload.ts` implements draft-ietf-httpbis-resumable-upload-16 at interop version 11, the
-revision go-web-sdk v0.19.0's upload handler serves; `DRAFT_REVISION` names it so `mise run
+revision go-web-sdk v0.20.0's upload handler serves; `DRAFT_REVISION` names it so `mise run
 currency` can tell when the draft moves on. Each upload is an `Upload` whose state is the server's
 offset, whether that offset is known, the max-append-size the server last announced, and the
 completion's Result once one arrives.
@@ -125,3 +125,29 @@ A cursor past the stream's last sequence is one the adapter never wrote. One at 
 accepted whether or not the stream still keeps its message: the server starts the consumer at the
 oldest kept. Only a read with a cursor pays for the stream info request. A read checks its signal
 and `close()` again once its consumer is made, since either may have ended it meanwhile.
+
+## SSE adapter
+
+`src/events/sse.ts` reads the relay through the API client's `stream`, so a read carries the
+client's base, its bearer token, and its one refresh on a 401, and the adapter imports no package.
+The browser's `EventSource` can't serve: it sends no Authorization header and no `Last-Event-ID`
+on its first request, reports no status for a refusal, retries without bound, and Node 26 lacks it.
+
+- **Reconnects.** A read keeps the cursor of the last event it saw and sends it as the next
+  request's `Last-Event-ID`, so a reconnect resumes where the read left off. Every failure that
+  loses the stream counts against `attempts`, and a 2xx `text/event-stream` response starts the
+  count again, so a read over a flaky network goes on while it gets streams and gives up only when
+  it stops getting them. A relay that ends the stream's body cleanly counts as a failure with the
+  network problem, as a cut does. Any other 4xx, and a 2xx that isn't an event stream, are final,
+  as the uploader's other failing statuses are. The client drops a `retry:` field and the adapter
+  reads no `Retry-After`: every wait is `delay`.
+- **Ids.** The event-stream parser carries the last id to an event that sets none, as an
+  EventSource's `lastEventId` does, so an event with no `id:` of its own arrives with the cursor
+  before it. The read can't tell that from a relay sending the same event again, and fails on
+  either, as it does on the first event of a stream whose id is the cursor the request resumed
+  from.
+- **Unknown cursors.** The unknown-cursor problem is an `UnknownCursorError` only for a request
+  that sent a cursor; without one, there is no cursor to forget, and it is a `StreamError`.
+- **Ends.** Each read has an AbortController of its own, joined with the caller's signal by
+  `AbortSignal.any`. `return()` aborts it, which cancels the request or the stream in flight and
+  ends the wait before a reconnect.
