@@ -77,7 +77,10 @@ export default defineConfig([
     },
   },
   { files: code, languageOptions: { globals: globals.browser } },
-  { files: ["test/**/*.ts", "scripts/**"], languageOptions: { globals: globals.node } },
+  {
+    files: ["test/**/*.ts", "scripts/**", ".agent/**"],
+    languageOptions: { globals: globals.node },
+  },
   {
     files: ["src/**"],
     plugins: { boundaries, "import-x": importX },

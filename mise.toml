@@ -23,7 +23,7 @@ linux-x64 = { url = "https://storage.googleapis.com/chrome-for-testing-public/{{
 
 [tasks.build]
 description = "Build src/ into dist/: tsc's emit, with any handwritten .d.ts beside it"
-run = "scripts/build.sh"
+run = ["scripts/preflight.sh", "scripts/build.sh"]
 
 [tasks.install]
 description = "Install the pins, node_modules, and test/server's Go module; reads the network"
