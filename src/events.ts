@@ -1,8 +1,8 @@
 // The application SDK's event-sequence interface: a CloudEvent, the opaque cursor that marks a place
 // in a sequence, and the sequence an app reads, from its oldest kept event or from after a cursor,
-// live as events are appended. It is the contract only, types and the one error a read's start
-// rejects with, with no dependency: an implementation (the NATS adapter, a test's in-memory
-// sequence) meets the semantics its doc comments state.
+// live as events are appended. It is the contract only, types and the one error a read rejects
+// with for a cursor the sequence refuses, with no dependency: an implementation (the NATS adapter,
+// the SSE adapter, a test's in-memory sequence) meets the semantics its doc comments state.
 
 /** A CloudEvent (CloudEvents 1.0), its context attributes as members and its payload as `data`. The
  * four required attributes are always present; the optional ones are absent when the event has
@@ -68,13 +68,16 @@ export interface ReadOptions {
   readonly signal?: AbortSignal;
 }
 
-/** The error a read rejects with when its start cursor, `after`, is one the sequence can tell it
- * never gave out: the NATS adapter knows a cursor that isn't a sequence number, or one past the
+/** The error a read rejects with when a cursor it resumes from is one the sequence can tell it
+ * never gave out: its start cursor, `after`, or, for an implementation that reconnects partway
+ * through a read, the cursor of the last event it delivered, which a recreated stream may no
+ * longer know. The NATS adapter knows a cursor that isn't a sequence number, or one past the
  * stream's last event. A cursor stored before the stream was recreated, and at or below the new
  * stream's last event, looks like one it gave out, and the read resumes after it; no adapter here
- * detects a recreated stream. Reading again from an unknown cursor fails the same way, so an app
- * that holds it forgets it and reads from the oldest event. `cursor` is the `after` the read was
- * given. It is the one error the contract names: every other failure of a read is a plain Error. */
+ * detects a recreated stream otherwise. Reading again from an unknown cursor fails the same way, so
+ * an app that holds it forgets it and reads from the oldest event. `cursor` is the cursor the
+ * sequence refused. It is the one error the contract names: every other failure of a read is a
+ * plain Error. */
 export class UnknownCursorError extends Error {
   readonly cursor: Cursor;
 
@@ -98,8 +101,9 @@ export class UnknownCursorError extends Error {
  * one ending ends no other. */
 export interface EventSequence<T = unknown> {
   /** Reads the sequence, its deliveries an async iterable that runs until the read ends. It fails
-   * only as ReadOptions says, with an UnknownCursorError, and when the sequence itself fails (its
-   * connection lost, say), by rejecting the iteration with an Error that is no UnknownCursorError,
-   * after which a read from the same cursor may succeed. */
+   * only with an UnknownCursorError, as ReadOptions says for its start cursor and as
+   * UnknownCursorError says for a cursor refused during the read, and when the sequence itself
+   * fails (its connection lost, say), by rejecting the iteration with an Error that is no
+   * UnknownCursorError, after which a read from the same cursor may succeed. */
   read(options?: ReadOptions): AsyncIterable<Delivery<T>>;
 }

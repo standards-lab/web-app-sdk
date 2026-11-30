@@ -16,7 +16,7 @@ import {
   take,
   unknownCursor,
 } from "./sequence-contract.ts";
-import { sendProblem, startRelay, startStream, type Relay } from "./sse-relay.ts";
+import { sendProblem, startRelay, startStream, type Cut, type Relay } from "./sse-relay.ts";
 
 const policy = { attempts: 1, delay: 0 };
 const timeout = 5000;
@@ -192,7 +192,6 @@ describe("the SSE sequence's refusals", { timeout }, () => {
     [403, "Forbidden"],
     [404, "Not Found"],
     [410, "Gone"],
-    [429, "Too Many Requests"],
   ] as const) {
     test(`a ${status} with another problem type fails a read given after with a StreamError, at once`, () =>
       fresh(async (own) => {
@@ -262,6 +261,218 @@ describe("the SSE sequence's refusals", { timeout }, () => {
           carrying({ type: "urn:standards-lab:problem:decode", status: 200 }),
         );
         assert.equal(own.requests.length, 1);
+      }));
+  }
+});
+
+describe("the SSE sequence's reconnects", { timeout }, () => {
+  const networkType = "urn:standards-lab:problem:network";
+  const reconnecting = (target: Relay, attempts = 3, wait = 5) =>
+    sseSequence({ client: clientOf(target), path: "/events", attempts, delay: wait });
+
+  const refuse = (own: Relay, status: number, detail = `refused at ${status}`) =>
+    own.once((_, res) =>
+      sendProblem(res, { type: "urn:example:problem:busy", status, title: "Busy", detail }),
+    );
+
+  const failing = (expected: Record<string, unknown>) => (error: unknown) => {
+    assert.ok(error instanceof StreamError, `${error} isn't a StreamError`);
+    otherFailure()(error);
+    for (const [member, value] of Object.entries(expected)) {
+      assert.equal(error.problem[member], value, member);
+    }
+    return true;
+  };
+
+  const lastEventIds = (own: Relay) => own.requests.map(({ lastEventId }) => lastEventId);
+  const ids = (deliveries: { event: CloudEvent }[]) => deliveries.map(({ event }) => event.id);
+  const events = (...ns: number[]) => ns.map((n) => `event-${n}`);
+
+  const outcomes: Record<string, (own: Relay) => void> = {
+    "a body that ends cleanly": (own) => own.cut(0, "end"),
+    "a connection dropped partway through the stream": (own) => own.cut(0, "drop"),
+    "a network failure before the stream": (own) =>
+      own.once((req) => {
+        req.socket.destroy();
+      }),
+    "a 500": (own) => refuse(own, 500),
+    "a 503": (own) => refuse(own, 503),
+    "a 429": (own) => refuse(own, 429),
+  };
+
+  for (const [name, fail] of Object.entries(outcomes)) {
+    test(`${name} before any event reconnects from the start, with no Last-Event-ID`, () =>
+      fresh(async (own) => {
+        fail(own);
+        fail(own);
+        assert.deepEqual(ids(await take(reconnecting(own).read(), 3)), events(1, 2, 3));
+        assert.deepEqual(lastEventIds(own), [undefined, undefined, undefined]);
+      }));
+
+    test(`${name} before any event reconnects from the read's after`, () =>
+      fresh(async (own) => {
+        fail(own);
+        fail(own);
+        const deliveries = await take(reconnecting(own).read({ after: forged("1") }), 2);
+        assert.deepEqual(ids(deliveries), events(2, 3));
+        assert.deepEqual(lastEventIds(own), ["1", "1", "1"]);
+      }));
+
+    test(`${name} after events reconnects after the last one delivered`, () =>
+      fresh(async (own) => {
+        own.cut(1, "drop");
+        fail(own);
+        own.cut(1, "end");
+        fail(own);
+        const deliveries = await take(reconnecting(own).read(), 3);
+        assert.deepEqual(ids(deliveries), events(1, 2, 3));
+        assert.deepEqual(lastEventIds(own), [undefined, "1", "1", "2", "2"]);
+      }));
+  }
+
+  for (const how of ["end", "drop"] as const satisfies readonly Cut[]) {
+    test(`a stream cut (${how}) partway resumes after its last event, with no gap and no duplicate`, () =>
+      fresh(
+        async (own, add) => {
+          own.cut(2, how);
+          own.cut(2, how);
+          const read = reconnecting(own).read({ after: forged("1") });
+          const pending = take(read, 6);
+          await add(cloudEvent(6));
+          await add(cloudEvent(7));
+          assert.deepEqual(ids(await pending), events(2, 3, 4, 5, 6, 7));
+          assert.deepEqual(lastEventIds(own), ["1", "3", "5"]);
+        },
+        [1, 2, 3, 4, 5].map((n) => cloudEvent(n)),
+      ));
+  }
+
+  test("each 2xx stream starts the count again, so a read outlives more drains than attempts", () =>
+    fresh(async (own) => {
+      for (let n = 0; n < 6; n++) {
+        own.cut(0, n % 2 === 0 ? "end" : "drop");
+        refuse(own, 503);
+      }
+      assert.deepEqual(ids(await take(reconnecting(own, 3, 0).read(), 3)), events(1, 2, 3));
+      assert.equal(own.requests.length, 13);
+    }));
+
+  test("a drained stream counts as the first try of the next run", () =>
+    fresh(async (own) => {
+      own.cut(1, "end");
+      refuse(own, 503, "first");
+      refuse(own, 503, "last");
+      await assert.rejects(
+        take(reconnecting(own, 3, 0).read(), 2),
+        failing({ status: 503, detail: "last" }),
+      );
+      assert.equal(own.requests.length, 3);
+    }));
+
+  for (const status of [500, 503, 429]) {
+    test(`${status}s on every try fail the read after attempts requests, with the last problem`, () =>
+      fresh(async (own) => {
+        for (let n = 1; n <= 4; n++) refuse(own, status, `try ${n}`);
+        await assert.rejects(
+          take(reconnecting(own, 4, 0).read(), 1),
+          failing({ type: "urn:example:problem:busy", status, detail: "try 4" }),
+        );
+        assert.equal(own.requests.length, 4);
+      }));
+  }
+
+  test("a relay that drops every connection fails the read after attempts requests, with the network problem", () =>
+    fresh(async (own) => {
+      own.down = true;
+      await assert.rejects(
+        take(reconnecting(own, 3, 0).read(), 1),
+        failing({ type: networkType, status: 0 }),
+      );
+      assert.equal(own.requests.length, 3);
+    }));
+
+  for (const [how, detail] of [
+    ["end", /ended the event stream/],
+    ["drop", /./],
+  ] as const satisfies readonly (readonly [Cut, RegExp])[]) {
+    test(`with one attempt, a stream cut (${how}) fails the read with the network problem`, () =>
+      fresh(async (own) => {
+        own.cut(1, how);
+        const deliveries = reconnecting(own, 1, 0).read()[Symbol.asyncIterator]();
+        assert.deepEqual((await deliveries.next()).value?.event, cloudEvent(1));
+        await assert.rejects(deliveries.next(), (error: unknown) => {
+          failing({ type: networkType, status: 0 })(error);
+          assert.match((error as StreamError).problem.detail ?? "", detail);
+          return true;
+        });
+        assert.equal(own.requests.length, 1);
+      }));
+  }
+
+  test("each reconnect waits the delay first", () =>
+    fresh(async (own) => {
+      const wait = 80;
+      refuse(own, 503);
+      own.cut(0, "end");
+      await take(reconnecting(own, 3, wait).read(), 1);
+      const [first, second, third] = own.requests.map(({ at }) => at);
+      assert.ok(second - first >= wait - 2, `the first reconnect came after ${second - first}ms`);
+      assert.ok(third - second >= wait - 2, `the second reconnect came after ${third - second}ms`);
+    }));
+
+  test("a signal that aborts during the delay ends the read quietly, with no reconnect", () =>
+    fresh(async (own) => {
+      refuse(own, 503);
+      const controller = new AbortController();
+      const read = reconnecting(own, 3, 60_000).read({ signal: controller.signal });
+      const deliveries = read[Symbol.asyncIterator]();
+      const next = deliveries.next();
+      await delay(50);
+      assert.equal(own.requests.length, 1);
+      controller.abort();
+      assert.deepEqual(await next, { done: true, value: undefined });
+      assert.equal(own.requests.length, 1);
+      assert.equal(own.open, 0);
+    }));
+
+  test("a return() during the delay ends the read quietly and frees the dropped stream", () =>
+    fresh(async (own) => {
+      own.cut(1, "drop");
+      const deliveries = reconnecting(own, 3, 60_000).read()[Symbol.asyncIterator]();
+      await deliveries.next();
+      const next = deliveries.next();
+      await delay(50);
+      assert.deepEqual(await deliveries.return?.(), { done: true, value: undefined });
+      assert.deepEqual(await next, { done: true, value: undefined });
+      assert.equal(own.requests.length, 1);
+      await own.drained();
+    }));
+
+  test("a reconnect's cursor that a recreated stream doesn't know fails the read with an UnknownCursorError for it", () =>
+    fresh(async (own) => {
+      own.cut(2, "drop");
+      const deliveries = reconnecting(own).read()[Symbol.asyncIterator]();
+      await deliveries.next();
+      await deliveries.next();
+      own.sequence = memorySequence([cloudEvent(1)]).sequence;
+      await assert.rejects(deliveries.next(), unknownCursor("2"));
+      assert.deepEqual(lastEventIds(own), [undefined, "2"]);
+    }));
+
+  for (const [status, title] of [
+    [400, "Bad Request"],
+    [403, "Forbidden"],
+    [404, "Not Found"],
+  ] as const) {
+    test(`a ${status} to a reconnect fails the read with a StreamError, at once`, () =>
+      fresh(async (own) => {
+        own.cut(1, "end");
+        own.once((_, res) => sendProblem(res, { type: "about:blank", status, title }));
+        await assert.rejects(
+          take(reconnecting(own).read(), 2),
+          failing({ type: "about:blank", status }),
+        );
+        assert.equal(own.requests.length, 2);
       }));
   }
 });
@@ -388,6 +599,15 @@ describe("the SSE sequence's events", { timeout }, () => {
   })) {
     test(`${name} fails the read with a plain Error`, () => raw(text));
   }
+
+  test("an event at the cursor its request resumed from fails the read with a plain Error", () =>
+    fresh(async (own) => {
+      own.once((_, res) => {
+        startStream(res);
+        res.write(encoded(base, "2"));
+      });
+      await assert.rejects(take(sequenceOn(own).read({ after: forged("2") }), 1), otherFailure());
+    }));
 });
 
 describe("the SSE sequence's quiet ends", { timeout }, () => {

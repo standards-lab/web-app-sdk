@@ -1,6 +1,7 @@
 // The SSE adapter: an EventSequence over an API Client's server-sent event stream, read from a relay
 // that writes each event's data as a CloudEvents 1.0 JSON-format document and its id as the
-// event's cursor. It imports no package, so it loads with no optional peer installed.
+// event's cursor, and reconnected to after the last event when the stream fails. It imports no
+// package, so it loads with no optional peer installed.
 
 import { StreamError } from "../api.ts";
 import type { Client, Problem, ServerSentEvent } from "../api.ts";
@@ -9,7 +10,7 @@ import type { CloudEvent, Cursor, Delivery, EventSequence, ReadOptions } from ".
 
 /** How an SSE sequence is made: the client its requests go through, the path of the relay's event
  * stream under the client's base, and its reconnect policy: `attempts`, a positive integer, the
- * most connections a read makes in a row without a stream, and `delay`, a non-negative finite
+ * most tries in a row a read makes that fail to keep its stream, and `delay`, a non-negative finite
  * number, the milliseconds it waits before each reconnect. */
 export interface SseSequenceOptions {
   client: Client;
@@ -19,6 +20,7 @@ export interface SseSequenceOptions {
 }
 
 const unknownCursorProblem = "urn:standards-lab:problem:unknown-cursor";
+const networkProblem = "urn:standards-lab:problem:network";
 
 const contextAttributes = new Set([
   "specversion",
@@ -103,16 +105,43 @@ function decode(message: ServerSentEvent, cursor: string): CloudEvent {
   return event as unknown as CloudEvent;
 }
 
-function refusal(problem: Problem, after: Cursor | undefined): Error {
+function refusal(problem: Problem, sent: Cursor | undefined): Error {
   if (
-    after !== undefined &&
+    sent !== undefined &&
     problem.type === unknownCursorProblem &&
     problem.status >= 400 &&
     problem.status < 500
   ) {
-    return new UnknownCursorError(after);
+    return new UnknownCursorError(sent);
   }
   return new StreamError(problem);
+}
+
+function retryable(problem: Problem): boolean {
+  return problem.type === networkProblem || problem.status === 429 || problem.status >= 500;
+}
+
+function ended(path: string): Problem {
+  return {
+    type: networkProblem,
+    status: 0,
+    title: "Network error",
+    detail: `the relay ended the event stream at ${path}`,
+  };
+}
+
+function pause(delay: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, delay);
+    const abort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", abort, { once: true });
+  });
 }
 
 /** An EventSequence over the relay's event stream at `options.path`, read through
@@ -123,16 +152,28 @@ function refusal(problem: Problem, after: Cursor | undefined): Error {
  * ignored. A top-level extension attribute moves into `extensions`, its value in its string form;
  * `data` stays the JSON value under a JSON `datacontenttype`, or none, and is the string under any
  * other; and `data_base64` becomes a Uint8Array. The read checks each event's type against its
- * `types` too. An event with no `id:` of its own, or whose data isn't a valid document, fails the
- * read with an Error. A refusal whose problem type is `urn:standards-lab:problem:unknown-cursor`, at a 4xx
- * status, fails a read given `after` with an UnknownCursorError for it. Any other refusal, a 401
- * the client's one refresh didn't cure among them, and a 2xx response that isn't
- * text/event-stream, the client's decode problem, fail the read at once with a StreamError
- * carrying its problem, as the network failing mid-stream does.
+ * `types` too. An event with no `id:` of its own, one whose `id:` is the cursor its request
+ * resumed from, or one whose data isn't a valid document, fails the read with an Error.
+ *
+ * A read reconnects when the network fails before its stream or partway through it, when the relay
+ * ends the stream, and when the relay refuses it with a 429 or a 5xx. Each reconnect waits `delay`
+ * first, then sends the GET again with the last event's cursor as its `Last-Event-ID`, or with the
+ * read's `after`, or none, before any event, so the read goes on with no gap and no duplicate. Each
+ * of these failures counts against `attempts`, and each 2xx text/event-stream response starts the
+ * count again; when the attempts run out, the read fails with a StreamError carrying the last
+ * failure's problem, the network problem when the relay ended the stream.
+ *
+ * A refusal whose problem type is `urn:standards-lab:problem:unknown-cursor`, at a 4xx status,
+ * fails a request that carried a `Last-Event-ID` with an UnknownCursorError for that cursor: the
+ * read's `after`, or the cursor a reconnect resumed from (after the relay's stream was recreated,
+ * say). Any other refusal, a 401 the client's one refresh didn't cure among them, and a 2xx
+ * response that isn't text/event-stream, the client's decode problem, fail the read at once with a
+ * StreamError carrying its problem.
  *
  * A read ends quietly, and frees its connection, when its signal aborts or its iterator's return()
- * is called, whether it is connecting or waiting for an event. Throws a RangeError when `attempts`
- * isn't a positive integer or `delay` isn't a non-negative finite number. */
+ * is called, whether it is connecting, waiting for an event, or waiting to reconnect. Throws a
+ * RangeError when `attempts` isn't a positive integer or `delay` isn't a non-negative finite
+ * number. */
 export function sseSequence<T = unknown>(options: SseSequenceOptions): EventSequence<T> {
   const { client, path, attempts, delay } = options;
   if (!Number.isSafeInteger(attempts) || attempts < 1) {
@@ -146,33 +187,54 @@ export function sseSequence<T = unknown>(options: SseSequenceOptions): EventSequ
     { after, types = [] }: ReadOptions,
     signal: AbortSignal,
   ): AsyncGenerator<Delivery<T>, void, undefined> {
-    if (signal.aborted) return;
-    const result = await client.stream(path, undefined, {
-      signal,
-      query: types.length > 0 ? { type: types } : undefined,
-      headers: after === undefined ? undefined : { "Last-Event-ID": after },
-    });
-    if (signal.aborted) return;
-    if (!result.ok) throw refusal(result.problem, after);
     const wanted = new Set(types);
-    let resume: string | undefined;
-    for await (const message of result.data) {
-      if (message.id === undefined || message.id === resume) {
-        throw new Error(
-          resume === undefined
-            ? `the relay sent an event with no id at the start of ${path}`
-            : `the relay sent an event with no id after cursor ${JSON.stringify(resume)}`,
-        );
+    let resume: string | undefined = after;
+    let failures = 0;
+    for (;;) {
+      if (signal.aborted) return;
+      const sent = resume as Cursor | undefined;
+      const result = await client.stream(path, undefined, {
+        signal,
+        query: types.length > 0 ? { type: types } : undefined,
+        headers: sent === undefined ? undefined : { "Last-Event-ID": sent },
+      });
+      if (signal.aborted) return;
+      let failed: Problem;
+      if (result.ok) {
+        failures = 0;
+        let started = false;
+        try {
+          for await (const message of result.data) {
+            if (!started && message.id !== undefined && message.id === resume) {
+              throw new Error(`the relay sent the event at cursor ${JSON.stringify(resume)} again`);
+            }
+            if (message.id === undefined || message.id === resume) {
+              throw new Error(
+                started
+                  ? `the relay sent an event with no id after cursor ${JSON.stringify(resume)}`
+                  : `the relay sent an event with no id at the start of ${path}`,
+              );
+            }
+            started = true;
+            resume = message.id;
+            const event = decode(message, message.id);
+            if (wanted.size > 0 && !wanted.has(event.type)) continue;
+            yield { event: event as CloudEvent<T>, cursor: message.id as Cursor };
+          }
+          failed = ended(path);
+        } catch (error) {
+          if (!(error instanceof StreamError)) throw error;
+          failed = error.problem;
+        }
+        if (signal.aborted) return;
+      } else {
+        if (!retryable(result.problem)) throw refusal(result.problem, sent);
+        failed = result.problem;
       }
-      resume = message.id;
-      const event = decode(message, message.id);
-      if (wanted.size > 0 && !wanted.has(event.type)) continue;
-      yield { event: event as CloudEvent<T>, cursor: message.id as Cursor };
+      if (++failures >= attempts) throw new StreamError(failed);
+      await pause(delay, signal);
     }
-    if (signal.aborted) return;
-    throw new Error(`the relay ended the event stream at ${path}`);
   }
-
   function read(readOptions: ReadOptions = {}): AsyncIterableIterator<Delivery<T>> {
     const controller = new AbortController();
     const signal =

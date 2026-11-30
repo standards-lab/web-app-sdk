@@ -3,7 +3,8 @@
 // `id:` is its cursor, a request's `Last-Event-ID` the read's `after` and its repeated `type`
 // parameter the read's `types`. A cursor the sequence refuses is the unknown-cursor problem, at
 // 400. It records every request, counts its open streams, and takes a one-time answer in place of
-// the next request's stream.
+// the next request's stream; its controls cut a stream short, drop every connection, and recreate
+// the sequence it serves.
 
 import { once } from "node:events";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -20,22 +21,34 @@ export interface RelayRequest {
   lastEventId?: string;
   authorization?: string;
   accept?: string;
+  /** When the relay received it, in performance.now() milliseconds. */
+  at: number;
 }
 
 /** An answer the relay gives one request in place of its stream. */
 export type Answer = (req: IncomingMessage, res: ServerResponse) => void;
 
+/** How a cut stream ends: "end" ends its body cleanly, and "drop" drops its connection partway
+ * through the body. */
+export type Cut = "end" | "drop";
+
 /** A running relay: its origin, the requests it received, in order, its open streams, and its
  * controls. `honorTypes`, true at the start, passes a request's `type` parameters to the read;
- * false serves every type. */
+ * false serves every type. `sequence` is the sequence it serves, which assigning another recreates
+ * for each later request. `down`, false at the start, drops each request's connection before any
+ * answer, as a relay that stops accepting connections fails a client's request. */
 export interface Relay {
   origin: string;
   requests: RelayRequest[];
   open: number;
   honorTypes: boolean;
+  sequence: EventSequence;
+  down: boolean;
   /** Queues `answer`: each request takes the queue's first answer, while it holds one, in place of
    * its stream. */
   once(answer: Answer): void;
+  /** Queues, as `once` does, a stream that ends as `how` says once it has sent `count` events. */
+  cut(count: number, how: Cut): void;
   /** Resolves once no stream is open, or rejects after a second. */
   drained(): Promise<void>;
   close(): Promise<void>;
@@ -78,13 +91,18 @@ export async function startRelay(sequence: EventSequence): Promise<Relay> {
   const answers: Answer[] = [];
   const closes = new Set<() => void>();
 
-  async function serve(req: IncomingMessage, res: ServerResponse, url: URL) {
+  async function serve(
+    req: IncomingMessage,
+    res: ServerResponse,
+    url: URL,
+    limit?: { count: number; how: Cut },
+  ) {
     const controller = new AbortController();
     const lastEventId = req.headers["last-event-id"];
     const after = typeof lastEventId === "string" ? (lastEventId as Cursor) : undefined;
     const types = url.searchParams.getAll("type");
     const read = { after, types: relay.honorTypes ? types : [], signal: controller.signal };
-    const deliveries = sequence.read(read)[Symbol.asyncIterator]();
+    const deliveries = relay.sequence.read(read)[Symbol.asyncIterator]();
     let pending = deliveries.next();
     const early = await Promise.race([
       pending.then(
@@ -107,11 +125,21 @@ export async function startRelay(sequence: EventSequence): Promise<Relay> {
       controller.abort();
     });
     try {
-      for (;;) {
+      for (let sent = 0; ; sent++) {
+        if (sent === limit?.count) {
+          if (limit.how === "end") {
+            res.end();
+          } else {
+            await new Promise((resolve) => res.write(":\n\n", resolve));
+            res.socket?.end();
+          }
+          break;
+        }
         const { done, value } = await pending;
         if (done || res.destroyed) break;
         const data = JSON.stringify(jsonFormat(value.event));
-        res.write(`event: cloudevent\nid: ${value.cursor}\ndata: ${data}\n\n`);
+        const text = `event: cloudevent\nid: ${value.cursor}\ndata: ${data}\n\n`;
+        await new Promise((resolve) => res.write(text, resolve));
         pending = deliveries.next();
       }
     } catch {
@@ -132,7 +160,12 @@ export async function startRelay(sequence: EventSequence): Promise<Relay> {
       lastEventId: header("last-event-id"),
       authorization: header("authorization"),
       accept: header("accept"),
+      at: performance.now(),
     });
+    if (relay.down) {
+      req.socket.destroy();
+      return;
+    }
     const answer = answers.shift();
     if (answer !== undefined) answer(req, res);
     else void serve(req, res, url);
@@ -145,7 +178,14 @@ export async function startRelay(sequence: EventSequence): Promise<Relay> {
     requests: [],
     open: 0,
     honorTypes: true,
+    sequence,
+    down: false,
     once: (answer) => answers.push(answer),
+    cut: (count, how) =>
+      answers.push((req, res) => {
+        const url = new URL(req.url ?? "/", "http://relay");
+        void serve(req, res, url, { count, how });
+      }),
     async drained() {
       const deadline = Date.now() + 1000;
       while (relay.open > 0) {
