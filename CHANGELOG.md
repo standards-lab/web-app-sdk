@@ -4,6 +4,35 @@ All notable changes to `@standards-lab/web-app-sdk` are documented here. The for
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-11-29
+
+### Added
+
+- `./events/sse.js`: `sseSequence`, an `EventSequence` over a relay's server-sent event stream,
+  read through the API client with its base, bearer token, and one refresh on a 401. Each event's
+  `id:` is its cursor and its `data:` a CloudEvents 1.0 JSON-format document, its extensions
+  top-level and binary data as `data_base64`; a read sends one `type` query parameter per type and
+  resumes with `Last-Event-ID`. A network failure before or partway through the stream, a clean
+  end of its body, a 5xx, and a 429 reconnect after `delay`, after the last event delivered with no
+  gap or duplicate, counting against `attempts`, a count each 2xx `text/event-stream` response
+  starts again. The relay's `urn:standards-lab:problem:unknown-cursor` problem at a 4xx fails the
+  read with an `UnknownCursorError` for the cursor the request sent; any other refusal, and
+  running out of attempts, fail it with a `StreamError`. It imports no package, so it needs no peer.
+- The browser tier runs the SSE adapter against `test/server`'s `GET /events`, written by
+  go-web-sdk v0.20.0's `EventStream`, through a keepalive comment, a server-ended stream it
+  resumes after, and an unknown cursor; the server's controls append events, end the open
+  streams, and log the writes to them.
+
+### Changed
+
+- `UnknownCursorError` is also the error a read fails with partway through, for a cursor a
+  reconnecting sequence resumes from that a recreated stream no longer knows; its `cursor` is the
+  cursor the sequence refused. `EventSequence.read` names that failure, and `StreamError` is also
+  the error an SSE sequence's read fails with, carrying the refusal's or the last failure's
+  problem.
+- Currency: marathon 0.25.0, mise-action v5.4.0, and test/server's go-web-sdk v0.20.0 and go-core
+  v0.14.0.
+
 ## [0.2.0] - 2026-11-27
 
 ### Added
@@ -64,5 +93,6 @@ All notable changes to `@standards-lab/web-app-sdk` are documented here. The for
 - Releases by tag: each `v<version>` tag marks a pack commit whose tree is the pack, the build
   included, and whose one parent is main's merge commit; its GitHub release carries the tarball.
 
+[0.3.0]: https://github.com/standards-lab/web-app-sdk/releases/tag/v0.3.0
 [0.2.0]: https://github.com/standards-lab/web-app-sdk/releases/tag/v0.2.0
 [0.1.0]: https://github.com/standards-lab/web-app-sdk/releases/tag/v0.1.0
