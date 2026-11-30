@@ -19,5 +19,8 @@ jobs:
       - name: mise run install
         run: mise run install
 
+      - name: Allow the browser's network namespace
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: mise run check
         run: mise run check
