@@ -1,0 +1,367 @@
+import assert from "node:assert/strict";
+import { setTimeout as delay } from "node:timers/promises";
+import { describe, test } from "node:test";
+
+import { createClient, StreamError, type Client } from "@standards-lab/web-app-sdk/api.js";
+import type { TokenProvider } from "@standards-lab/web-app-sdk/auth.js";
+import type { CloudEvent, Cursor } from "@standards-lab/web-app-sdk/events.js";
+import { sseSequence } from "@standards-lab/web-app-sdk/events/sse.js";
+
+import { memorySequence } from "./memory-sequence.ts";
+import {
+  cloudEvent,
+  forged,
+  otherFailure,
+  sequenceContract,
+  take,
+  unknownCursor,
+} from "./sequence-contract.ts";
+import { sendProblem, startRelay, startStream, type Relay } from "./sse-relay.ts";
+
+const policy = { attempts: 1, delay: 0 };
+const timeout = 5000;
+
+const clientOf = (relay: Relay, auth?: TokenProvider): Client =>
+  createClient({ base: `${relay.origin}/api`, auth });
+
+sequenceContract("the SSE sequence", async (events, options) => {
+  const memory = memorySequence(events, options);
+  const relay = await startRelay(memory.sequence);
+  return {
+    sequence: sseSequence({ client: clientOf(relay), path: "events", ...policy }),
+    append: memory.append,
+    close: () => relay.close(),
+  };
+});
+
+const sequenceOn = (target: Relay, auth?: TokenProvider) =>
+  sseSequence({ client: clientOf(target, auth), path: "/events", ...policy });
+
+async function fresh(
+  body: (relay: Relay, append: (event: CloudEvent) => Promise<void>) => Promise<void>,
+  events: CloudEvent[] = [1, 2, 3].map((n) => cloudEvent(n)),
+) {
+  const memory = memorySequence(events);
+  const own = await startRelay(memory.sequence);
+  try {
+    await body(own, memory.append);
+  } finally {
+    await own.close();
+  }
+}
+
+function raw(text: string) {
+  return fresh(async (own) => {
+    own.once((_, res) => {
+      startStream(res);
+      res.write(text);
+    });
+    await assert.rejects(take(sequenceOn(own).read(), 5), otherFailure());
+  });
+}
+
+const encoded = (document: object, id = "1") => `id: ${id}\ndata: ${JSON.stringify(document)}\n\n`;
+
+describe("sseSequence's options", () => {
+  const client = createClient();
+  for (const attempts of [0, -1, 1.5, Number.NaN, Infinity, "2"]) {
+    test(`attempts ${String(attempts)} is a RangeError`, () => {
+      assert.throws(
+        () => sseSequence({ client, path: "events", attempts: attempts as number, delay: 0 }),
+        RangeError,
+      );
+    });
+  }
+  for (const wait of [-1, Number.NaN, Infinity, "0"]) {
+    test(`delay ${String(wait)} is a RangeError`, () => {
+      assert.throws(
+        () => sseSequence({ client, path: "events", attempts: 1, delay: wait as number }),
+        RangeError,
+      );
+    });
+  }
+  test("a positive integer attempts and a non-negative delay make a sequence", () => {
+    for (const [attempts, wait] of [
+      [1, 0],
+      [10, 2000],
+      [3, 0.5],
+    ]) {
+      assert.equal(
+        typeof sseSequence({ client, path: "e", attempts, delay: wait }).read,
+        "function",
+      );
+    }
+  });
+});
+
+describe("the SSE sequence's requests", { timeout }, () => {
+  test("a read sends a GET for the path under the client's base, asking for an event stream", () =>
+    fresh(async (own) => {
+      await take(sequenceOn(own).read(), 1);
+      const [request] = own.requests;
+      assert.equal(request.method, "GET");
+      assert.equal(request.path, "/api/events");
+      assert.equal(request.accept, "text/event-stream");
+      assert.equal(request.lastEventId, undefined);
+      assert.deepEqual(request.types, []);
+    }));
+
+  test("a read given after carries it as Last-Event-ID", () =>
+    fresh(async (own) => {
+      const [, second] = await take(sequenceOn(own).read(), 2);
+      const [resumed] = await take(sequenceOn(own).read({ after: second.cursor }), 1);
+      assert.deepEqual(resumed.event, cloudEvent(3));
+      assert.equal(own.requests[1].lastEventId, second.cursor);
+    }));
+
+  test("a read sends one type parameter per entry of its types", () =>
+    fresh(async (own) => {
+      const types = ["lab.a", "lab.b c", "lab.test.created"];
+      const [delivery] = await take(sequenceOn(own).read({ types }), 1);
+      assert.deepEqual(delivery.event, cloudEvent(1));
+      assert.deepEqual(own.requests[0].types, types);
+    }));
+
+  test("a read carries the provider's bearer token, refreshed once on a 401", async () => {
+    let current = "stale";
+    const auth: TokenProvider = {
+      token: async () => current,
+      refresh: async () => (current = "fresh"),
+    };
+    await fresh(async (own) => {
+      own.once((_, res) =>
+        sendProblem(res, { type: "about:blank", status: 401, title: "Unauthorized" }),
+      );
+      const [delivery] = await take(sequenceOn(own, auth).read(), 1);
+      assert.deepEqual(delivery.event, cloudEvent(1));
+      assert.deepEqual(
+        own.requests.map(({ authorization }) => authorization),
+        ["Bearer stale", "Bearer fresh"],
+      );
+    });
+  });
+
+  test("an unknown-cursor problem at any 4xx fails a read given after with an UnknownCursorError", async () => {
+    await fresh(async (own) => {
+      own.once((_, res) =>
+        sendProblem(res, {
+          type: "urn:standards-lab:problem:unknown-cursor",
+          status: 410,
+          title: "Gone",
+        }),
+      );
+      await assert.rejects(
+        take(sequenceOn(own).read({ after: forged("7") }), 1),
+        unknownCursor("7"),
+      );
+    });
+  });
+
+  test("any other refusal fails the read with a StreamError carrying its problem", async () => {
+    await fresh(async (own) => {
+      own.once((_, res) =>
+        sendProblem(res, { type: "about:blank", status: 403, title: "Forbidden" }),
+      );
+      await assert.rejects(take(sequenceOn(own).read(), 1), (error: unknown) => {
+        assert.ok(error instanceof StreamError);
+        assert.equal(error.problem.status, 403);
+        return true;
+      });
+    });
+  });
+});
+
+describe("the SSE sequence's events", { timeout }, () => {
+  const base = {
+    specversion: "1.0",
+    id: "e-1",
+    source: "/relay",
+    type: "lab.test.created",
+  } as const;
+
+  async function deliver(text: string, count = 1) {
+    let deliveries: { event: CloudEvent; cursor: Cursor }[] = [];
+    await fresh(async (own) => {
+      own.once((_, res) => {
+        startStream(res);
+        res.write(text);
+      });
+      deliveries = await take(sequenceOn(own).read(), count);
+    });
+    return deliveries;
+  }
+
+  test("an event's id is its cursor, and its event field is ignored", async () => {
+    const deliveries = await deliver(
+      `event: other\nid: c-9\ndata: ${JSON.stringify(base)}\n\nid: c-10\ndata: ${JSON.stringify({ ...base, id: "e-2" })}\n\n`,
+      2,
+    );
+    assert.deepEqual(
+      deliveries.map(({ cursor }) => cursor),
+      ["c-9", "c-10"],
+    );
+    assert.deepEqual(deliveries[0].event, base);
+  });
+
+  test("top-level extension attributes move into extensions, each as its string", async () => {
+    const [{ event }] = await deliver(
+      encoded({ ...base, traceparent: "00-1", sampled: true, hops: 3, nothing: null }),
+    );
+    assert.deepEqual(event, {
+      ...base,
+      extensions: { traceparent: "00-1", sampled: "true", hops: "3" },
+    });
+  });
+
+  test("JSON data stays its value, and data of any other type its string", async () => {
+    const deliveries = await deliver(
+      encoded({ ...base, data: { n: [1, 2] } }, "1") +
+        encoded({ ...base, datacontenttype: "application/cloudevents+json", data: [true] }, "2") +
+        encoded({ ...base, datacontenttype: "text/plain; charset=utf-8", data: "héllo" }, "3"),
+      3,
+    );
+    assert.deepEqual(
+      deliveries.map(({ event }) => event.data),
+      [{ n: [1, 2] }, [true], "héllo"],
+    );
+  });
+
+  test("data_base64 becomes a Uint8Array", async () => {
+    const bytes = new Uint8Array([0, 1, 254, 255]);
+    const [{ event }] = await deliver(
+      encoded({
+        ...base,
+        datacontenttype: "application/octet-stream",
+        data_base64: Buffer.from(bytes).toString("base64"),
+      }),
+    );
+    assert.ok(event.data instanceof Uint8Array);
+    assert.deepEqual(event.data, bytes);
+    assert.equal("data_base64" in event, false);
+  });
+
+  test("binary data round-trips through the relay", async () => {
+    const binary: CloudEvent = {
+      ...cloudEvent(1),
+      datacontenttype: "image/png",
+      data: new Uint8Array([9, 8]),
+    };
+    await fresh(
+      async (own) => {
+        const [{ event }] = await take(sequenceOn(own).read(), 1);
+        assert.deepEqual(event, binary);
+      },
+      [binary],
+    );
+  });
+
+  test("the read checks each event's type against its types", async () => {
+    await fresh(
+      async (own, add) => {
+        own.honorTypes = false;
+        const deliveries = await take(sequenceOn(own).read({ types: ["lab.a"] }), 2);
+        await add(cloudEvent(9, "lab.b"));
+        assert.deepEqual(
+          deliveries.map(({ event }) => event.id),
+          ["event-2", "event-4"],
+        );
+        assert.deepEqual(own.requests[0].types, ["lab.a"]);
+      },
+      [
+        cloudEvent(1, "lab.b"),
+        cloudEvent(2, "lab.a"),
+        cloudEvent(3, "lab.a.b"),
+        cloudEvent(4, "lab.a"),
+      ],
+    );
+  });
+
+  for (const [name, text] of Object.entries({
+    "an event with no id": `data: ${JSON.stringify(base)}\n\n`,
+    "an event whose id only carries from the one before": `${encoded(base, "1")}data: ${JSON.stringify(base)}\n\n`,
+    "data that isn't JSON": encoded({}).replace("{}", "{nope"),
+    "data that isn't an object": encoded([base]),
+    "a specversion other than 1.0": encoded({ ...base, specversion: "0.3" }),
+    "a missing source": encoded({ ...base, source: undefined }),
+    "an empty type": encoded({ ...base, type: "" }),
+    "a subject that isn't a string": encoded({ ...base, subject: 5 }),
+    "both data and data_base64": encoded({ ...base, data: 1, data_base64: "AA==" }),
+    "data_base64 that isn't base64": encoded({ ...base, data_base64: "%%%" }),
+    "text data that isn't a string": encoded({ ...base, datacontenttype: "text/plain", data: 1 }),
+    "an extension that is an object": encoded({ ...base, nested: { a: 1 } }),
+    "an extension name that isn't one": encoded({ ...base, "Trace-Parent": "x" }),
+  })) {
+    test(`${name} fails the read with a plain Error`, () => raw(text));
+  }
+});
+
+describe("the SSE sequence's quiet ends", { timeout }, () => {
+  function holding(own: Relay) {
+    let closed!: () => void;
+    const gone = new Promise<void>((resolve) => (closed = resolve));
+    own.once((req) => req.on("close", closed));
+    return gone;
+  }
+
+  test("a signal that aborts while the read connects ends it, and frees the request", async () => {
+    await fresh(async (own) => {
+      const gone = holding(own);
+      const controller = new AbortController();
+      const deliveries = sequenceOn(own).read({ signal: controller.signal });
+      const next = deliveries[Symbol.asyncIterator]().next();
+      await delay(50);
+      controller.abort();
+      assert.deepEqual(await next, { done: true, value: undefined });
+      await gone;
+    });
+  });
+
+  test("a return() while the read connects ends it, and frees the request", async () => {
+    await fresh(async (own) => {
+      const gone = holding(own);
+      const deliveries = sequenceOn(own).read()[Symbol.asyncIterator]();
+      const next = deliveries.next();
+      await delay(50);
+      assert.deepEqual(await deliveries.return?.(), { done: true, value: undefined });
+      assert.deepEqual(await next, { done: true, value: undefined });
+      await gone;
+    });
+  });
+
+  test("a signal that aborts while the read waits ends it, and frees the stream", async () => {
+    await fresh(async (own) => {
+      const controller = new AbortController();
+      const read = sequenceOn(own).read({ signal: controller.signal });
+      const deliveries = read[Symbol.asyncIterator]();
+      for (let n = 0; n < 3; n++) await deliveries.next();
+      const next = deliveries.next();
+      await delay(50);
+      assert.equal(own.open, 1);
+      controller.abort();
+      assert.deepEqual(await next, { done: true, value: undefined });
+      await own.drained();
+    });
+  });
+
+  test("a return() while the read waits ends it, and frees the stream", async () => {
+    await fresh(async (own) => {
+      const deliveries = sequenceOn(own).read()[Symbol.asyncIterator]();
+      for (let n = 0; n < 3; n++) await deliveries.next();
+      const next = deliveries.next();
+      await delay(50);
+      await deliveries.return?.();
+      assert.deepEqual(await next, { done: true, value: undefined });
+      await own.drained();
+    });
+  });
+
+  test("a break frees the stream", async () => {
+    await fresh(async (own, add) => {
+      await take(sequenceOn(own).read(), 2);
+      await own.drained();
+      await add(cloudEvent(4));
+      assert.equal((await take(sequenceOn(own).read(), 4)).length, 4);
+      await own.drained();
+    });
+  });
+});

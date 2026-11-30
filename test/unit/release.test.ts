@@ -17,6 +17,7 @@ const publics = [
   "./service.js",
   "./events.js",
   "./events/nats.js",
+  "./events/sse.js",
   "./upload.js",
 ];
 const internals = ["./eventstream.js", "./transport.js", "./fields.js", "./sha256.js"];
