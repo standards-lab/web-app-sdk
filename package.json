@@ -57,7 +57,7 @@
     "@eslint/js": "10.0.1",
     "@nats-io/jetstream": "3.5.0",
     "@nats-io/nats-core": "3.5.0",
-    "@standards-lab/web-tooling": "github:standards-lab/web-tooling#v0.1.0",
+    "@standards-lab/web-tooling": "github:standards-lab/web-tooling#v0.2.0",
     "@types/node": "26.6.11",
     "eslint": "10.16.0",
     "eslint-import-resolver-typescript": "4.4.5",

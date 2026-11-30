@@ -13,6 +13,12 @@ All notable changes to `@standards-lab/web-app-sdk` are documented here. The for
   `lint`, `types`, `test`, and `preflight` tasks are gone, and under `MISE_ENV=agent`, which the
   Claude settings set, `mise.agent.toml` adds a `check:<step>` task for each step. The tools check
   `.agent/`, leaving out `.agent/state/`.
+- The browser tier takes `@standards-lab/web-tooling` 0.2.0, whose `launch()` runs the browser in
+  a user and network namespace of its own, reaching the tier's loopback servers through a proxy,
+  so a link or address change on the machine no longer aborts the tier's page loads with
+  `ERR_NETWORK_CHANGED`. The browser tier now needs `unshare`, `ip`, and unprivileged user
+  namespaces, and CI and the release workflow allow them with
+  `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` before the check.
 
 ## [0.3.0] - 2026-11-29
 

@@ -22,6 +22,11 @@ when a tool the step needs is missing.
   browser tier builds it from the cache alone (`GOPROXY=off`), so the check reads no network. The
   browser tier's preflight fails when the installed go isn't the pin, and names `mise run install`
   when go is missing or the module isn't in the cache.
+- **The browser tier's machine** needs util-linux's `unshare`, iproute2's `ip`, and unprivileged
+  user namespaces: web-tooling's `launch()` runs the browser in a user and network namespace of
+  its own, reaching the tier's loopback servers through a proxy, and rejects, naming what is
+  missing, before it starts anything. Its
+  [README](https://github.com/standards-lab/web-tooling#readme) gives the details.
 - **actionlint** shellchecks each workflow's `run:` block too, with the pinned shellcheck.
 - The test type-check runs after the build: the tests import the package by its name, which
   resolves to `dist/`'s declarations.
@@ -189,6 +194,11 @@ and the in-memory sequence, are test code the package never exports.
   npm runs to prepare a git dependency.
 
 ## Workflows
+
+CI and the release workflow each run `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`
+before the check: the browser tier's browser runs in a user and network namespace of its own, which
+AppArmor on GitHub's Ubuntu runners refuses until then, and web-tooling's `launch()` rejects without
+it.
 
 The release workflow runs from main's copy, dispatched by hand with the tag as the
 [README](../README.md#release) gives it. The tag's push doesn't run it, because GitHub reads a tag

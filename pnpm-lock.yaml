@@ -21,8 +21,8 @@ importers:
         specifier: 3.5.0
         version: 3.5.0
       '@standards-lab/web-tooling':
-        specifier: github:standards-lab/web-tooling#v0.1.0
-        version: https://codeload.github.com/standards-lab/web-tooling/tar.gz/24363f36750fe287250ac8b48310b6e02f22f794
+        specifier: github:standards-lab/web-tooling#v0.2.0
+        version: https://codeload.github.com/standards-lab/web-tooling/tar.gz/8dd6c26270a47779e713a0bba382e561461a9659
       '@types/node':
         specifier: 26.6.11
         version: 26.6.11
@@ -164,9 +164,9 @@ packages:
     resolution: {integrity: sha512-NC+JksVZl0zwpwsO6aIvsivqcqzgI2db0gCris/bSdZx56CdyniphijTfcjieUpR4HwZEiiid67NEviQ16sveA==}
     engines: {node: '>= 20'}
 
-  '@standards-lab/web-tooling@https://codeload.github.com/standards-lab/web-tooling/tar.gz/24363f36750fe287250ac8b48310b6e02f22f794':
-    resolution: {gitHosted: true, integrity: sha512-D+0nTntEPlGCsjg82qXCVPb0INy38/uyiEbYbewQ+gq7pGSMMd9Mw1BDL2/VbuIQMI17cxXRKnnPZDrvP9eAyg==, tarball: https://codeload.github.com/standards-lab/web-tooling/tar.gz/24363f36750fe287250ac8b48310b6e02f22f794}
-    version: 0.1.0
+  '@standards-lab/web-tooling@https://codeload.github.com/standards-lab/web-tooling/tar.gz/8dd6c26270a47779e713a0bba382e561461a9659':
+    resolution: {gitHosted: true, integrity: sha512-S1H+y1tcWl/t/dPr1mAJje6a1Lk1WY4EfgQw5Vleq3DxEvoGiS2KWXjeRgmBPgWf3SgoncE3jb33C9X5UaLXfQ==, tarball: https://codeload.github.com/standards-lab/web-tooling/tar.gz/8dd6c26270a47779e713a0bba382e561461a9659}
+    version: 0.2.0
     hasBin: true
 
   '@types/esrecurse@4.3.1':
@@ -939,7 +939,7 @@ snapshots:
 
   '@nats-io/nuid@3.1.0': {}
 
-  '@standards-lab/web-tooling@https://codeload.github.com/standards-lab/web-tooling/tar.gz/24363f36750fe287250ac8b48310b6e02f22f794': {}
+  '@standards-lab/web-tooling@https://codeload.github.com/standards-lab/web-tooling/tar.gz/8dd6c26270a47779e713a0bba382e561461a9659': {}
 
   '@types/esrecurse@4.3.1': {}
 
