@@ -4,6 +4,16 @@ All notable changes to `@standards-lab/web-app-sdk` are documented here. The for
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The repository's tasks take the agent-separation layout: `check` is a file task in `mise-tasks/`
+  that runs the step scripts in `scripts/check/` in order, stopping at the first failure; the
+  `lint`, `types`, `test`, and `preflight` tasks are gone, and under `MISE_ENV=agent`, which the
+  Claude settings set, `mise.agent.toml` adds a `check:<step>` task for each step. The tools check
+  `.agent/`, leaving out `.agent/state/`.
+
 ## [0.3.0] - 2026-11-29
 
 ### Added

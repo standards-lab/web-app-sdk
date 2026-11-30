@@ -7,7 +7,8 @@ This page holds the reasoning behind the repository's configuration and tests. T
 
 `mise.toml` pins every tool the tasks run, and no task installs a missing one:
 `task.run_auto_install` is off, and `mise run install` is the one task that reads the network.
-`scripts/preflight.sh` fails a task whose tool is missing, naming that command.
+Each step of the check, and the build, runs `scripts/preflight.sh`, which fails naming that command
+when a tool the step needs is missing.
 
 - **nats-server** is the NATS adapter's test server, which `test/unit/nats-server.ts` starts per
   suite on the loopback address. mise's registry maps it to `github:nats-io/nats-server`.
@@ -22,16 +23,26 @@ This page holds the reasoning behind the repository's configuration and tests. T
   browser tier's preflight fails when the installed go isn't the pin, and names `mise run install`
   when go is missing or the module isn't in the cache.
 - **actionlint** shellchecks each workflow's `run:` block too, with the pinned shellcheck.
-- `types:test` depends on `build`: the tests import the package by its name, which resolves to
-  `dist/`'s declarations.
+- The test type-check runs after the build: the tests import the package by its name, which
+  resolves to `dist/`'s declarations.
 
 ## TypeScript
 
-`tsconfig.json` builds `src/` into `dist/`, and `mise run types` checks the same sources with
-`--noEmit`. Its `lib` includes `esnext.disposable`, which declares `Symbol.asyncDispose`:
-`@nats-io/nats-core`'s declarations name it, and `skipLibCheck: false` checks them. No source uses
-it. `scripts/build.sh` copies a handwritten `.d.ts`, which tsc never emits, beside the emitted
-files.
+`tsconfig.json` builds `src/` into `dist/`, and the check's source type-check checks the same
+sources with `--noEmit`. `tsconfig.test.json` type-checks the tests and the agent area, `.agent/`,
+leaving out its state. `tsconfig.json`'s `lib` includes `esnext.disposable`, which declares
+`Symbol.asyncDispose`: `@nats-io/nats-core`'s declarations name it, and `skipLibCheck: false`
+checks them. No source uses it. `scripts/build.sh` copies a handwritten `.d.ts`, which tsc never
+emits, beside the emitted files.
+
+## Tasks
+
+`mise-tasks/check` runs the step scripts in `scripts/check/` in turn (the linters, the source
+type-check, the build, then the steps that read `dist/`) and stops at the first that fails. Under
+`MISE_ENV=agent`, which the Claude settings set, `mise.agent.toml` adds a `check:<step>` task in
+`.agent/mise-tasks/check/` for each step script, so an agent runs one step alone; a step that reads
+`dist/` depends on `build`. ESLint, Prettier, and shellcheck check `.agent/` as they check the rest
+of the repository, leaving out `.agent/state/`, and shellcheck also covers the file tasks.
 
 ## pnpm
 

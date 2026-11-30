@@ -1,5 +1,5 @@
-// The NATS tier's server: the nats-server NATS_SERVER names (mise.toml's pin, which mise run
-// test:unit passes), started with a generated config on the loopback address, its WebSocket
+// The NATS tier's server: the nats-server NATS_SERVER names (mise.toml's pin, which the check's
+// unit step passes), started with a generated config on the loopback address, its WebSocket
 // listener without TLS, JetStream in a temporary store, and an authorization token.
 
 import { spawn, type ChildProcessByStdio } from "node:child_process";
@@ -14,7 +14,7 @@ const patience = 5000;
  * monitoring URL, a restart on the same ports and store, and a stop that removes the store. */
 export async function startServer({ token }: { token: string }) {
   const executable = process.env.NATS_SERVER ?? "";
-  if (!executable) throw new Error("NATS_SERVER names no nats-server: run mise run test:unit");
+  if (!executable) throw new Error("NATS_SERVER names no nats-server: run mise run check");
   const dir = mkdtempSync(join(tmpdir(), "nats-server."));
   const config = join(dir, "nats.conf");
   const ports = { client: -1, websocket: -1, monitor: -1 };

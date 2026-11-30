@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+#MISE description="Run the check's source type-check, tsc over the sources"
+# Runs scripts/check/types-src.sh, one step of the check.
+set -euo pipefail
+exec scripts/check/types-src.sh "$@"
