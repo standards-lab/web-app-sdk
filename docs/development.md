@@ -30,17 +30,17 @@ when a tool the step needs is missing.
 
 `tsconfig.json` builds `src/` into `dist/`, and the check's source type-check checks the same
 sources with `--noEmit`. `tsconfig.test.json` type-checks the tests and the agent area, `.agent/`,
-leaving out its state. Its `lib` includes `esnext.disposable`, which declares `Symbol.asyncDispose`:
-`@nats-io/nats-core`'s declarations name it, and `skipLibCheck: false` checks them. No source uses
-it. `scripts/build.sh` copies a handwritten `.d.ts`, which tsc never emits, beside the emitted
-files.
+leaving out its state. `tsconfig.json`'s `lib` includes `esnext.disposable`, which declares
+`Symbol.asyncDispose`: `@nats-io/nats-core`'s declarations name it, and `skipLibCheck: false`
+checks them. No source uses it. `scripts/build.sh` copies a handwritten `.d.ts`, which tsc never
+emits, beside the emitted files.
 
 ## Tasks
 
-`mise-tasks/check` runs the step scripts in `scripts/check/` in turn: the linters, the source
-type-check, the build, then the steps that read `dist/`, and stops at the first that fails. Under
+`mise-tasks/check` runs the step scripts in `scripts/check/` in turn (the linters, the source
+type-check, the build, then the steps that read `dist/`) and stops at the first that fails. Under
 `MISE_ENV=agent`, which the Claude settings set, `mise.agent.toml` adds a `check:<step>` task in
-`.agent/mise-tasks/check/` for each step script, so an agent runs one step alone; one that reads
+`.agent/mise-tasks/check/` for each step script, so an agent runs one step alone; a step that reads
 `dist/` depends on `build`. ESLint, Prettier, and shellcheck check `.agent/` as they check the rest
 of the repository, leaving out `.agent/state/`, and shellcheck also covers the file tasks.
 
