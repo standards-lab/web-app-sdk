@@ -19,6 +19,9 @@ All notable changes to `@standards-lab/web-app-sdk` are documented here. The for
   `ERR_NETWORK_CHANGED`. The browser tier now needs `unshare`, `ip`, and unprivileged user
   namespaces, and CI and the release workflow allow them with
   `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` before the check.
+- The browser tier takes `@standards-lab/web-tooling` 0.2.1, which adds macOS support to
+  `launch()`, unisolated there; this repository's development stays Linux-only, its Chrome pin
+  linux-x64.
 
 ## [0.3.0] - 2026-11-29
 
