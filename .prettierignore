@@ -6,5 +6,5 @@
 !*.ts
 !*.json
 .claude/plans/
-.claude/briefs/
+.agent/state/
 node_modules
