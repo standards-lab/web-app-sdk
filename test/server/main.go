@@ -1,9 +1,18 @@
-// Command server is the browser tier's upload server. On the one loopback address -addr names, it
-// serves the repository's files under -root as they are on disk, an .html, .js, or .css file with
-// its content type and Cache-Control: no-store and any other path a 404; mounts go-web-sdk's
-// upload.Handler over a MemoryStore at /uploads, its max-append-size -limit bytes unless a control
-// sets another; and answers the tests' controls. It keeps no connection alive: every request
-// arrives on a connection of its own.
+// Command server is the browser tier's upload and event server. On the one loopback address -addr
+// names, it serves the repository's files under -root as they are on disk, an .html, .js, or .css
+// file with its content type and Cache-Control: no-store and any other path a 404; mounts
+// go-web-sdk's upload.Handler over a MemoryStore at /uploads, its max-append-size -limit bytes
+// unless a control sets another; serves a relay's event stream at GET /events; and answers the
+// tests' controls. It keeps no connection alive: every request arrives on a connection of its own.
+//
+// GET /events is a server-sent event stream written by go-web-sdk's EventStream, with a keepalive
+// comment after 200 milliseconds of silence. It sends, in order, every event appended after the
+// cursor its Last-Event-ID names, or every event without one, then each event appended while it is
+// open, and stays open until its client goes away or a control ends it. Each event's id: is its
+// cursor, the decimal count of events appended up to and including it, and its data: a CloudEvents
+// 1.0 JSON-format document. Given one or more type query parameters, it sends only the events of
+// those types. A Last-Event-ID that names no appended event's cursor is answered a 400 problem of
+// type urn:standards-lab:problem:unknown-cursor.
 //
 //   - GET /control/ready answers 204 once the server listens.
 //   - PUT /control takes a JSON {"fault", "count", "token", "limit"}, replacing all four. A fault
@@ -17,9 +26,19 @@
 //     place of its 200; "fail-complete" answers it a 503 problem the same way. A token makes every upload request without Authorization: Bearer <token>
 //     a 401 problem. A positive limit is the handler's max-append-size from then on, and 0
 //     restores -limit's.
-//   - GET /control/requests answers every upload request since the last read, in order, as JSON
-//     {"method", "path", "headers", "at"}, each header's lines joined with ", " under its
-//     lowercase name, and at the milliseconds since the Unix epoch when the request arrived.
+//   - POST /control/events takes a JSON array of {"type", "data"} and appends an event for each, in
+//     order: specversion 1.0, id event-<cursor>, source /test/server, the type, and, given data,
+//     the data with datacontenttype application/json. It answers 200 with the JSON array of their
+//     cursors. An empty type is a 400.
+//   - POST /control/end ends every open event stream's response and answers 204 once each has
+//     ended.
+//   - GET /control/writes answers every write to an event stream since the last read, in order, as
+//     JSON {"text", "at"}: the text written, an event's lines or a keepalive's ": \n", and at the
+//     milliseconds since the Unix epoch when it was written.
+//   - GET /control/requests answers every upload and event-stream request since the last read, in
+//     order, as JSON {"method", "path", "headers", "at"}, each header's lines joined with ", "
+//     under its lowercase name, and at the milliseconds since the Unix epoch when the request
+//     arrived.
 //   - GET /control/uploads/{id} answers the upload's state as JSON {"offset", "length",
 //     "complete", "mediaType", "name", "digest", "size", "sha256"}: the digest the creation's
 //     Repr-Digest carried and the SHA-256 of the bytes stored, each in hex, and size their count;
@@ -29,10 +48,12 @@
 package main
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"io"
 	"log"
 	"log/slog"
@@ -40,10 +61,13 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/standards-lab/go-core/sse"
 	"github.com/standards-lab/go-web-sdk"
 	"github.com/standards-lab/go-web-sdk/upload"
 )
@@ -68,6 +92,22 @@ type request struct {
 	At      float64           `json:"at"`
 }
 
+type write struct {
+	Text string  `json:"text"`
+	At   float64 `json:"at"`
+}
+
+type appended struct {
+	Type string          `json:"type"`
+	Data json.RawMessage `json:"data"`
+}
+
+type event struct {
+	cursor string
+	kind   string
+	doc    []byte
+}
+
 type state struct {
 	Offset    int64  `json:"offset"`
 	Length    int64  `json:"length"`
@@ -90,6 +130,13 @@ type server struct {
 	requests []request
 	done     map[string]state
 	dropped  map[string]bool
+
+	stream  web.EventStream
+	events  []event
+	changed chan struct{}
+	ending  chan struct{}
+	open    map[chan struct{}]bool
+	writes  []write
 }
 
 func main() {
@@ -97,9 +144,15 @@ func main() {
 	addr := flag.String("addr", "127.0.0.1:0", "the address the server listens on")
 	limit := flag.Int64("limit", 1<<20, "the upload handler's max-append-size, in bytes")
 	flag.Parse()
+	var cfg web.Config
+	if err := cfg.Finalize(""); err != nil {
+		log.Fatal(err)
+	}
 	s := &server{
 		root: *root, store: upload.NewMemoryStore(), limit: *limit,
 		done: map[string]state{}, dropped: map[string]bool{},
+		stream:  cfg.EventStream(web.EventStreamOptions{KeepAlive: 200 * time.Millisecond}),
+		changed: make(chan struct{}), ending: make(chan struct{}), open: map[chan struct{}]bool{},
 	}
 	srv := &http.Server{Addr: *addr, Handler: s.routes()}
 	srv.SetKeepAlivesEnabled(false)
@@ -120,7 +173,11 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /control/ready", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("GET /events", s.serveEvents)
 	mux.HandleFunc("PUT /control", s.configure)
+	mux.HandleFunc("POST /control/events", s.appendEvents)
+	mux.HandleFunc("POST /control/end", s.end)
+	mux.HandleFunc("GET /control/writes", s.written)
 	mux.HandleFunc("GET /control/requests", s.log)
 	mux.HandleFunc("GET /control/uploads/{id}", s.state)
 	mux.HandleFunc("/", s.file)
@@ -249,15 +306,148 @@ func (s *server) complete(w http.ResponseWriter, _ *http.Request, f upload.File,
 	return nil
 }
 
+func (s *server) serveEvents(w http.ResponseWriter, r *http.Request) {
+	s.record(r)
+	types := r.URL.Query()["type"]
+	last := r.Header.Get("Last-Event-ID")
+	s.mu.Lock()
+	next, known := s.position(last)
+	ending := s.ending
+	done := make(chan struct{})
+	if known {
+		s.open[done] = true
+	}
+	s.mu.Unlock()
+	if !known {
+		_ = web.Problem{
+			Type:   "urn:standards-lab:problem:unknown-cursor",
+			Status: http.StatusBadRequest,
+			Detail: fmt.Sprintf("no event has the cursor %q", last),
+		}.Write(w)
+		return
+	}
+	defer func() {
+		s.mu.Lock()
+		delete(s.open, done)
+		s.mu.Unlock()
+		close(done)
+	}()
+	_ = s.stream.Serve(recording{w, s}, r, func(ctx context.Context, sender *web.EventSender) error {
+		for {
+			s.mu.Lock()
+			pending := s.events[next:]
+			changed := s.changed
+			s.mu.Unlock()
+			for _, e := range pending {
+				next++
+				if len(types) > 0 && !slices.Contains(types, e.kind) {
+					continue
+				}
+				if err := sender.Send(sse.Event{ID: e.cursor, Data: e.doc}); err != nil {
+					return err
+				}
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-ending:
+				return nil
+			case <-changed:
+			}
+		}
+	})
+}
+
+func (s *server) position(cursor string) (int, bool) {
+	if cursor == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(cursor)
+	if err != nil || n < 1 || n > len(s.events) || strconv.Itoa(n) != cursor {
+		return 0, false
+	}
+	return n, true
+}
+
+func (s *server) appendEvents(w http.ResponseWriter, r *http.Request) {
+	var batch []appended
+	if err := json.NewDecoder(r.Body).Decode(&batch); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	for _, a := range batch {
+		if a.Type == "" {
+			http.Error(w, "an event's type is empty", http.StatusBadRequest)
+			return
+		}
+	}
+	s.mu.Lock()
+	cursors := make([]string, 0, len(batch))
+	for _, a := range batch {
+		cursor := strconv.Itoa(len(s.events) + 1)
+		doc := map[string]any{
+			"specversion": "1.0", "id": "event-" + cursor, "source": "/test/server", "type": a.Type,
+		}
+		if len(a.Data) > 0 && string(a.Data) != "null" {
+			doc["datacontenttype"] = "application/json"
+			doc["data"] = a.Data
+		}
+		encoded, err := json.Marshal(doc)
+		if err != nil {
+			s.mu.Unlock()
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		s.events = append(s.events, event{cursor: cursor, kind: a.Type, doc: encoded})
+		cursors = append(cursors, cursor)
+	}
+	close(s.changed)
+	s.changed = make(chan struct{})
+	s.mu.Unlock()
+	writeJSON(w, http.StatusOK, cursors)
+}
+
+func (s *server) end(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	close(s.ending)
+	s.ending = make(chan struct{})
+	open := make([]chan struct{}, 0, len(s.open))
+	for done := range s.open {
+		open = append(open, done)
+	}
+	s.mu.Unlock()
+	for _, done := range open {
+		<-done
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *server) written(w http.ResponseWriter, _ *http.Request) {
+	s.mu.Lock()
+	writes := s.writes
+	s.writes = nil
+	s.mu.Unlock()
+	if writes == nil {
+		writes = []write{}
+	}
+	writeJSON(w, http.StatusOK, writes)
+}
+
+func (s *server) record(r *http.Request) {
+	headers := map[string]string{}
+	for name, values := range r.Header {
+		headers[strings.ToLower(name)] = strings.Join(values, ", ")
+	}
+	at := float64(time.Now().UnixMicro()) / 1000
+	s.mu.Lock()
+	s.requests = append(s.requests, request{Method: r.Method, Path: r.URL.Path, Headers: headers, At: at})
+	s.mu.Unlock()
+}
+
 func (s *server) faulted(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		headers := map[string]string{}
-		for name, values := range r.Header {
-			headers[strings.ToLower(name)] = strings.Join(values, ", ")
-		}
-		at := float64(time.Now().UnixMicro()) / 1000
+		s.record(r)
 		s.mu.Lock()
-		s.requests = append(s.requests, request{Method: r.Method, Path: r.URL.Path, Headers: headers, At: at})
 		token := s.settings.Token
 		authorized := token == "" || r.Header.Get("Authorization") == "Bearer "+token
 		fault := ""
@@ -316,6 +506,24 @@ func (s *server) fire(fault string) bool {
 	}
 	s.settings.Count--
 	return true
+}
+
+type recording struct {
+	http.ResponseWriter
+	s *server
+}
+
+func (rec recording) Write(p []byte) (int, error) {
+	at := float64(time.Now().UnixMicro()) / 1000
+	n, err := rec.ResponseWriter.Write(p)
+	rec.s.mu.Lock()
+	rec.s.writes = append(rec.s.writes, write{Text: string(p[:n]), At: at})
+	rec.s.mu.Unlock()
+	return n, err
+}
+
+func (rec recording) Unwrap() http.ResponseWriter {
+	return rec.ResponseWriter
 }
 
 type losing struct {

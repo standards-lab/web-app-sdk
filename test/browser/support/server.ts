@@ -1,4 +1,4 @@
-// The browser tier's upload server: test/server's Go module, built with the go on PATH (mise.toml's
+// The browser tier's upload and event server: test/server's Go module, built with the go on PATH (mise.toml's
 // pin, under mise run test:browser) from the module cache alone, and started on a free loopback
 // port over the repository's files. Its controls are test/server/main.go's.
 
@@ -23,12 +23,26 @@ export type Fault =
   | "reject-complete"
   | "fail-complete";
 
-/** One upload request the server received, each header under its lowercase name, and the
+/** One upload or event-stream request the server received, each header under its lowercase name, and the
  * milliseconds since the Unix epoch when it arrived. */
 export interface Received {
   method: string;
   path: string;
   headers: Record<string, string>;
+  at: number;
+}
+
+/** An event to append to the server's event stream: its CloudEvents type and, optionally, its JSON
+ * data. */
+export interface Appended {
+  type: string;
+  data?: unknown;
+}
+
+/** One write to an event stream: the text written and the milliseconds since the Unix epoch when it
+ * was written. */
+export interface Written {
+  text: string;
   at: number;
 }
 
@@ -90,7 +104,19 @@ export async function startServer() {
           limit: limit ?? 0,
         });
       },
-      /** The upload requests since the last call. */
+      /** Appends the events to the server's event stream, resolving to their cursors. */
+      async append(events: Appended[]): Promise<string[]> {
+        return (await control("POST", "/events", events)).json() as Promise<string[]>;
+      },
+      /** Ends every open event stream, resolving once each has ended. */
+      async end() {
+        await control("POST", "/end");
+      },
+      /** The writes to event streams since the last call. */
+      async writes(): Promise<Written[]> {
+        return (await control("GET", "/writes")).json() as Promise<Written[]>;
+      },
+      /** The upload and event-stream requests since the last call. */
       async requests(): Promise<Received[]> {
         return (await control("GET", "/requests")).json() as Promise<Received[]>;
       },
