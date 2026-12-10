@@ -57,7 +57,7 @@ with URLPattern, with no matcher of its own.
 ## Uploader
 
 `src/upload.ts` implements draft-ietf-httpbis-resumable-upload-16 at interop version 11, the
-revision go-web-sdk v0.20.0's upload handler serves; `DRAFT_REVISION` names it so `mise run
+revision go-web-sdk v0.22.0's upload handler serves; `DRAFT_REVISION` names it so `mise run
 currency` can tell when the draft moves on. Each upload is an `Upload` whose state is the server's
 offset, whether that offset is known, the max-append-size the server last announced, and the
 completion's Result once one arrives.
