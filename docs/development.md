@@ -143,7 +143,7 @@ and the in-memory sequence, are test code the package never exports.
   `test/browser/support/upload.ts`'s routes; its 16 MB body, read slowly, is past what the loopback
   socket's buffers take at once, so the browser reports progress several times.
 - **Uploader.** The browser tier drives `test/fixtures/uploader.html` against `test/server`, a Go
-  test server that mounts go-web-sdk v0.20.0's `upload.Handler`, over its in-memory store, at
+  test server that mounts go-web-sdk v0.22.0's `upload.Handler`, over its in-memory store, at
   `/uploads`, so the uploader is proven against the handler apps run rather than a
   reimplementation of the draft. The same server serves the repository's `.html`, `.js`, and
   `.css` files, so the fixture and the uploads share an origin. `test/browser/support/server.ts`
@@ -178,7 +178,7 @@ and the in-memory sequence, are test code the package never exports.
   event it needs: a one-time answer in place of a request's stream, a stream ended cleanly or
   dropped partway, every connection dropped, and a recreated sequence that no longer knows an old
   cursor. The browser tier drives `test/fixtures/sse.html` against `test/server`'s `GET /events`,
-  written by go-web-sdk v0.20.0's `EventStream` with a keepalive comment after 200 ms of silence, so
+  written by go-web-sdk v0.22.0's `EventStream` with a keepalive comment after 200 ms of silence, so
   the adapter is proven against the stream apps serve. Each event's cursor is the count of events
   appended up to it, and a `Last-Event-ID` that names none is the unknown-cursor problem at 400.
   The server's event controls append events, end every open stream, and log each write to a
