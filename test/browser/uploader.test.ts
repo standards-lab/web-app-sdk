@@ -158,18 +158,18 @@ describe("create", () => {
   });
 
   test("a server's problem is its problem document, every member kept", async () => {
-    assert.deepEqual((await create({ size: 10, type: "" })).result, {
+    assert.deepEqual((await create({ size: 10, type: "bogus" })).result, {
       ok: false,
       problem: {
         type: "about:blank",
         title: "Unsupported Media Type",
         status: 415,
-        detail: "upload: the creation requires the file's Content-Type",
+        detail: 'upload: Content-Type "bogus" is not a type/subtype media type',
         instance: "/uploads",
       },
     });
     const [request, ...rest] = await server.requests();
-    assert.equal(request.headers["content-type"], undefined);
+    assert.equal(request.headers["content-type"], "bogus");
     assert.deepEqual(rest, []);
   });
 });
