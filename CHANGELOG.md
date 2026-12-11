@@ -26,8 +26,9 @@ All notable changes to `@standards-lab/web-app-sdk` are documented here. The for
   Go 1.27.5, chrome-headless-shell 159.0.8154.59, `@types/node` 26.6.12,
   eslint-import-resolver-typescript 4.4.6, eslint-plugin-import-x 4.20.0, globals 17.15.0,
   Prettier 3.10.2, typescript-eslint 8.75.0, and jdx/mise-action v5.6.0.
-- The lock takes cross-spawn 7.1.2 and minimatch 11.0.12, past their published advisories. Both are
-  indirect, through ESLint's tooling, and reach no consumer.
+- `pnpm-lock.yaml` takes cross-spawn 7.1.2 and minimatch 11.0.12, which clear the advisories
+  published against 7.0.6 and 11.0.9. Only ESLint's tooling depends on either package, so neither
+  reaches a consumer.
 - `test/server` takes go-core v0.15.0 and go-web-sdk v0.22.0. go-web-sdk v0.21.0 accepts an
   upload creation with no `Content-Type`, so the browser tier provokes the server's 415 problem
   with one that isn't `type/subtype`.
