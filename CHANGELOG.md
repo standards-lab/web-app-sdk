@@ -22,10 +22,13 @@ All notable changes to `@standards-lab/web-app-sdk` are documented here. The for
 - The browser tier takes `@standards-lab/web-tooling` 0.2.1, which adds macOS support to
   `launch()`, unisolated there; this repository's development stays Linux-only, its Chrome pin
   linux-x64.
-- The repository's tooling takes marathon 0.27.0, Node 26.15.0, pnpm 12.28.0, ShellCheck 0.12.0,
+- The repository's tooling takes marathon 0.27.0, Node 26.15.0, pnpm 12.29.0, ShellCheck 0.12.0,
   Go 1.27.5, chrome-headless-shell 159.0.8154.59, `@types/node` 26.6.12,
-  eslint-import-resolver-typescript 4.4.6, eslint-plugin-import-x 4.19.1, globals 17.15.0,
+  eslint-import-resolver-typescript 4.4.6, eslint-plugin-import-x 4.20.0, globals 17.15.0,
   Prettier 3.10.2, typescript-eslint 8.75.0, and jdx/mise-action v5.6.0.
+- `pnpm-lock.yaml` takes cross-spawn 7.1.2 and minimatch 11.0.12, which clear the advisories
+  published against 7.0.6 and 11.0.9. Only ESLint's tooling depends on either package, so neither
+  reaches a consumer.
 - `test/server` takes go-core v0.15.0 and go-web-sdk v0.22.0. go-web-sdk v0.21.0 accepts an
   upload creation with no `Content-Type`, so the browser tier provokes the server's 415 problem
   with one that isn't `type/subtype`.
